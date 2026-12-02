@@ -5,7 +5,7 @@
 Plugin de metadatos de **[FilmAffinity](https://www.filmaffinity.com/)** para **Jellyfin 12.4 o superior** (.NET 10).
 
 - **GUID del plugin:** `b8c3f4a1-7e2d-4c9b-9a51-3f6e8d1c2b40`
-- **Versión:** `2.0.0.0`
+- **Versión:** `2.0.1.0`
 - **Target ABI:** `12.4.0.0`
 - **Categoría:** Metadata
 
@@ -120,7 +120,7 @@ Comportamiento:
 - Recorre películas (`Movie`) y series (`Series`) no virtuales.
 - **Procesa primero los elementos sin ID de FilmAffinity**, para que el cupo de peticiones priorice los elementos aún sin enlazar.
 - **Aplica `ScheduledTaskMaxRequestsPerRun`:** cuenta peticiones reales de red a FilmAffinity (`0` = sin límite); los elementos servidos desde caché no cuentan y el resto queda para la siguiente ejecución.
-- Con ID existente pide la ficha (si un ID explícito no devuelve ficha, se conserva y no se busca por título); sin ID busca primero por título original, hace fallback al localizado y toma la nota directamente de la tarjeta de búsqueda (1 petición por elemento emparejado).
+- Con ID existente pide la ficha (si un ID explícito no devuelve ficha, se conserva y no se busca por título); sin ID busca primero por título original (se omite si no está en alfabeto latino, p. ej. coreano o japonés, porque FilmAffinity no lo indexa), hace fallback al localizado y toma la nota directamente de la tarjeta de búsqueda (1 petición por elemento emparejado).
 - Nunca borra ni sobrescribe una nota existente si FilmAffinity muestra `"--"` o no alcanza `MinimumVotes`.
 - Omite errores de red puntuales (`HttpRequestException`) y se detiene limpiamente ante un bloqueo (`FilmAffinityBlockedException`).
 

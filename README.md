@@ -5,7 +5,7 @@
 A **[FilmAffinity](https://www.filmaffinity.com/)** metadata plugin for **Jellyfin 12.4 or later** (.NET 10).
 
 - **Plugin GUID:** `b8c3f4a1-7e2d-4c9b-9a51-3f6e8d1c2b40`
-- **Version:** `2.0.0.0`
+- **Version:** `2.0.1.0`
 - **Target ABI:** `12.4.0.0`
 - **Category:** Metadata
 
@@ -120,7 +120,7 @@ Task behavior:
 - Iterates over non-virtual `Movie` and `Series` items.
 - **Processes items without a FilmAffinity ID first**, so the request quota prioritizes unlinked items.
 - **Respects `ScheduledTaskMaxRequestsPerRun`:** counts actual network requests to FilmAffinity (`0` = unlimited); items served from cache do not count, and remaining items wait for the next run.
-- Items with an existing ID fetch the detail page (an explicit ID that returns no page is preserved and not overwritten by title search); items without an ID search by original title first, fall back to localized title, and take the rating directly from the search card (1 request per matched item).
+- Items with an existing ID fetch the detail page (an explicit ID that returns no page is preserved and not overwritten by title search); items without an ID search by original title first (skipped when it is not in Latin script, e.g. Korean or Japanese, since FilmAffinity does not index it), fall back to localized title, and take the rating directly from the search card (1 request per matched item).
 - Never clears or overwrites an existing rating if FilmAffinity shows `"--"` or has fewer votes than `MinimumVotes`.
 - Skips isolated per-item network errors (`HttpRequestException`) and stops cleanly if blocked (`FilmAffinityBlockedException`).
 

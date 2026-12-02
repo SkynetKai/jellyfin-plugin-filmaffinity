@@ -394,7 +394,7 @@ public class FilmAffinityProviderTests
         var info = new MovieInfo
         {
             Name = "El viaje de Chihiro",
-            OriginalTitle = "千と千尋の神隠し",
+            OriginalTitle = "Sen to Chihiro no kamikakushi",
             Year = 2001
         };
 
@@ -402,7 +402,7 @@ public class FilmAffinityProviderTests
 
         Assert.True(result.HasMetadata);
         Assert.Equal(8.6f, result.Item!.CommunityRating!.Value, 3);
-        Assert.Equal(["千と千尋の神隠し", "El viaje de Chihiro"], client.RequestedQueries);
+        Assert.Equal(["Sen to Chihiro no kamikakushi", "El viaje de Chihiro"], client.RequestedQueries);
     }
 
     [Fact]
@@ -427,7 +427,7 @@ public class FilmAffinityProviderTests
         var info = new MovieInfo
         {
             Name = "Parásitos",
-            OriginalTitle = "기생충",
+            OriginalTitle = "Gisaengchung",
             Year = 2019
         };
 
@@ -435,7 +435,7 @@ public class FilmAffinityProviderTests
 
         var result = Assert.Single(results);
         Assert.Equal("888888", result.ProviderIds["FilmAffinity"]);
-        Assert.Equal(["기생충", "Parásitos"], client.RequestedQueries);
+        Assert.Equal(["Gisaengchung", "Parásitos"], client.RequestedQueries);
     }
 
     [Theory]

@@ -166,7 +166,7 @@ public class RefreshFilmAffinityRatingsTaskTests
         var movie = new Movie
         {
             Name = "El viaje de Chihiro",
-            OriginalTitle = "千と千尋の神隠し",
+            OriginalTitle = "Sen to Chihiro no kamikakushi",
             ProductionYear = 2001
         };
 
@@ -174,7 +174,7 @@ public class RefreshFilmAffinityRatingsTaskTests
 
         Assert.Equal(FilmAffinityRefreshOutcome.Updated, outcome);
         Assert.Equal(8.6f, movie.CommunityRating!.Value, 3);
-        Assert.Equal(["千と千尋の神隠し", "El viaje de Chihiro"], client.RequestedQueries);
+        Assert.Equal(["Sen to Chihiro no kamikakushi", "El viaje de Chihiro"], client.RequestedQueries);
     }
 
     [Fact]
