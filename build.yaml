@@ -1,0 +1,23 @@
+---
+name: "FilmAffinity"
+guid: "b8c3f4a1-7e2d-4c9b-9a51-3f6e8d1c2b40"
+version: "1.0.0.0"
+targetAbi: "10.10.0.0"
+framework: "net8.0"
+owner: "SkynetKai"
+overview: "Puntuaciones y enlaces de FilmAffinity para películas y series de Jellyfin"
+description: |
+  Plugin de metadatos para Jellyfin 10.10.x que añade la puntuación de FilmAffinity
+  (CommunityRating) y el identificador externo FilmAffinity a películas y series.
+
+  El plugin NO sobrescribe el título, la sinopsis, el año de producción, los géneros,
+  el reparto ni los pósters: deja que TMDb (u otro proveedor) los aporte. Solo escribe
+  la nota de FilmAffinity y el ID/enlace externo.
+
+  Incluye caché persistente en disco, limitador de peticiones con circuit breaker,
+  soporte opcional de FlareSolverr para evitar bloqueos anti-bot y una tarea
+  programada para refrescar las puntuaciones de toda la biblioteca.
+category: "Metadata"
+artifacts:
+  - "Jellyfin.Plugin.FilmAffinity.dll"
+  - "HtmlAgilityPack.dll"

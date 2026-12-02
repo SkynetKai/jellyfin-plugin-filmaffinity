@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <title>FilmAffinity</title>
+</head>
+<body>
+<div id="FilmAffinityConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-select,emby-checkbox">
+    <div data-role="content">
+        <div class="content-primary">
+            <form id="filmAffinityConfigForm">
+                <div class="verticalSection">
+                    <div class="sectionTitleContainer flex align-items-center">
+                        <h2 class="sectionTitle">FilmAffinity</h2>
+                    </div>
+                    <p class="fieldDescription">
+                        Este plugin solo añade la <strong>puntuación de FilmAffinity</strong> y el <strong>identificador/enlace externo</strong>
+                        a películas y series. No sobrescribe el título, la sinopsis, el año, los géneros, el reparto ni los pósters:
+                        esos datos siguen viniendo de TMDb u otros proveedores.
+                    </p>
+                    <p class="fieldDescription">
+                        Consejo: en la configuración de metadatos de cada biblioteca, coloca <strong>FilmAffinity</strong> por encima de
+                        <strong>TMDb</strong> para que la nota de FilmAffinity gane, dejando que TMDb aporte el resto de información.
+                    </p>
+                </div>
+
+                <div class="verticalSection">
+                    <h2 class="sectionTitle">Conexión</h2>
+
+                    <div class="selectContainer">
+                        <label class="selectLabel" for="localeSelect">Idioma / dominio de FilmAffinity</label>
+                        <select is="emby-select" id="localeSelect" name="localeSelect" class="emby-select-withcolor emby-select">
+                            <option value="es">España (es)</option>
+                            <option value="en">Internacional (en)</option>
+                            <option value="ar">Argentina (ar)</option>
+                            <option value="mx">México (mx)</option>
+                            <option value="cl">Chile (cl)</option>
+                            <option value="co">Colombia (co)</option>
+                            <option value="uy">Uruguay (uy)</option>
+                            <option value="pe">Perú (pe)</option>
+                            <option value="ec">Ecuador (ec)</option>
+                            <option value="ve">Venezuela (ve)</option>
+                        </select>
+                        <div class="fieldDescription">Locale usado en las URLs de FilmAffinity y en la cabecera Accept-Language.</div>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="requestDelayMs">Retardo entre peticiones (ms)</label>
+                        <input is="emby-input" type="number" id="requestDelayMs" min="250" step="50" />
+                        <div class="fieldDescription">
+                            Tiempo mínimo entre peticiones HTTP consecutivas (mínimo 250 ms). Se añade un jitter aleatorio de hasta el 30 %
+                            para parecer un navegador real y reducir bloqueos.
+                        </div>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="cacheTtlDays">Días de caché en disco</label>
+                        <input is="emby-input" type="number" id="cacheTtlDays" min="0" step="1" />
+                        <div class="fieldDescription">
+                            Días que se reutilizan las fichas y búsquedas guardadas en <code>cache.json</code>. Usa <code>0</code> para
+                            desactivar la reutilización de la caché.
+                        </div>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="minimumVotes">Votos mínimos</label>
+                        <input is="emby-input" type="number" id="minimumVotes" min="0" step="1" />
+                        <div class="fieldDescription">
+                            Si FilmAffinity tiene menos votos que este valor, la nota no se aplica (se conserva la existente).
+                            <code>0</code> acepta cualquier nota válida.
+                        </div>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="minimumMatchScore">Confianza mínima de coincidencia (0,1 - 1,0)</label>
+                        <input is="emby-input" type="number" id="minimumMatchScore" min="0.1" max="1" step="0.01" />
+                        <div class="fieldDescription">
+                            Umbral del motor de coincidencias. Valores más altos evitan falsos positivos; valores más bajos aceptan
+                            títulos más diferentes. Valor recomendado: <code>0,72</code>.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="verticalSection">
+                    <h2 class="sectionTitle">FlareSolverr (opcional)</h2>
+                    <p class="fieldDescription">
+                        FilmAffinity puede bloquear peticiones directas desde tu red. Si tienes FlareSolverr en marcha, el plugin puede
+                        usarlo para resolver el reto anti-bot.
+                    </p>
+
+                    <div class="selectContainer">
+                        <label class="selectLabel" for="flareSolverrMode">Modo de FlareSolverr</label>
+                        <select is="emby-select" id="flareSolverrMode" name="flareSolverrMode" class="emby-select-withcolor emby-select">
+                            <option value="Disabled">Desactivado</option>
+                            <option value="Fallback">Solo si hay bloqueo (recomendado)</option>
+                            <option value="Always">Siempre</option>
+                        </select>
+                        <div class="fieldDescription">
+                            <strong>Desactivado</strong>: solo peticiones directas. <strong>Solo si hay bloqueo</strong>: intenta
+                            primero la petición directa y usa FlareSolverr cuando FilmAffinity bloquea. <strong>Siempre</strong>:
+                            todas las peticiones pasan por FlareSolverr.
+                        </div>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="flareSolverrUrl">URL de FlareSolverr</label>
+                        <input is="emby-input" type="url" id="flareSolverrUrl" placeholder="http://localhost:8191" />
+                        <div class="fieldDescription">
+                            URL base del servicio, por ejemplo <code>http://localhost:8191</code>. El sufijo <code>/v1</code> se añade
+                            automáticamente si falta.
+                        </div>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="flareSolverrTimeoutMs">Timeout de FlareSolverr (ms)</label>
+                        <input is="emby-input" type="number" id="flareSolverrTimeoutMs" min="5000" step="1000" />
+                        <div class="fieldDescription">Tiempo máximo que FlareSolverr puede tardar en resolver una página (mínimo 5000 ms).</div>
+                    </div>
+                </div>
+
+                <div class="verticalSection">
+                    <h2 class="sectionTitle">Protección anti-bloqueo</h2>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="circuitBreakerCooldownMinutes">Enfriamiento del circuit breaker (min)</label>
+                        <input is="emby-input" type="number" id="circuitBreakerCooldownMinutes" min="1" step="1" />
+                        <div class="fieldDescription">
+                            Tras varios bloqueos consecutivos, el plugin deja de hacer peticiones durante este tiempo para no empeorar
+                            el bloqueo.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="verticalSection">
+                    <h2 class="sectionTitle">Tarea programada</h2>
+
+                    <label class="checkboxContainer">
+                        <input is="emby-checkbox" type="checkbox" id="enableScheduledTask" />
+                        <span>Activar la tarea programada de refresco</span>
+                    </label>
+                    <div class="fieldDescription">
+                        La tarea recorre películas y series y actualiza su nota de FilmAffinity. Nunca borra una nota existente si
+                        FilmAffinity no devuelve una nota válida.
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="scheduledTaskMaxItemsPerRun">Máximo de elementos por ejecución</label>
+                        <input is="emby-input" type="number" id="scheduledTaskMaxItemsPerRun" min="0" step="1" />
+                        <div class="fieldDescription">
+                            Límite de elementos procesados en cada ejecución. <code>0</code> significa sin límite (toda la biblioteca).
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <button is="emby-button" type="submit" class="raised button-submit block emby-button">
+                        <span>Guardar</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script type="text/javascript">
+        (function () {
+            var pluginId = 'b8c3f4a1-7e2d-4c9b-9a51-3f6e8d1c2b40';
+            var page = document.querySelector('#FilmAffinityConfigPage');
+            var form = page.querySelector('#filmAffinityConfigForm');
+
+            function query(id) {
+                return page.querySelector('#' + id);
+            }
+
+            function setValue(id, value) {
+                var element = query(id);
+                if (element) {
+                    element.value = value;
+                    element.dispatchEvent(new Event('change', { bubbles: true, cancelable: false }));
+                }
+            }
+
+            function normalizeFlareSolverrMode(value) {
+                // Acepta tanto nombres ("Disabled", "Fallback", "Always") como valores numéricos (0, 1, 2).
+                if (value === 0 || value === '0') {
+                    return 'Disabled';
+                }
+                if (value === 1 || value === '1') {
+                    return 'Fallback';
+                }
+                if (value === 2 || value === '2') {
+                    return 'Always';
+                }
+                if (typeof value === 'string') {
+                    var normalized = value.toLowerCase();
+                    if (normalized === 'disabled') {
+                        return 'Disabled';
+                    }
+                    if (normalized === 'always') {
+                        return 'Always';
+                    }
+                    if (normalized === 'fallback') {
+                        return 'Fallback';
+                    }
+                }
+                return 'Fallback';
+            }
+
+            function parseInteger(value, fallback) {
+                var parsed = parseInt(value, 10);
+                return Number.isNaN(parsed) ? fallback : parsed;
+            }
+
+            function parseDecimal(value, fallback) {
+                var parsed = parseFloat(value);
+                return Number.isNaN(parsed) ? fallback : parsed;
+            }
+
+            function loadConfiguration() {
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+                    setValue('localeSelect', config.Locale || 'es');
+                    setValue('requestDelayMs', config.RequestDelayMs);
+                    setValue('cacheTtlDays', config.CacheTtlDays);
+                    setValue('minimumVotes', config.MinimumVotes);
+                    setValue('minimumMatchScore', config.MinimumMatchScore);
+                    setValue('flareSolverrMode', normalizeFlareSolverrMode(config.FlareSolverrMode));
+                    setValue('flareSolverrUrl', config.FlareSolverrUrl || '');
+                    setValue('flareSolverrTimeoutMs', config.FlareSolverrTimeoutMs);
+                    setValue('circuitBreakerCooldownMinutes', config.CircuitBreakerCooldownMinutes);
+                    setValue('scheduledTaskMaxItemsPerRun', config.ScheduledTaskMaxItemsPerRun);
+                    query('enableScheduledTask').checked = config.EnableScheduledTask !== false;
+                    Dashboard.hideLoadingMsg();
+                }).catch(function () {
+                    Dashboard.hideLoadingMsg();
+                });
+            }
+
+            function saveConfiguration() {
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+                    config.Locale = query('localeSelect').value;
+                    config.RequestDelayMs = parseInteger(query('requestDelayMs').value, 1500);
+                    config.CacheTtlDays = parseInteger(query('cacheTtlDays').value, 7);
+                    config.MinimumVotes = parseInteger(query('minimumVotes').value, 0);
+                    config.MinimumMatchScore = parseDecimal(query('minimumMatchScore').value, 0.72);
+                    config.FlareSolverrMode = normalizeFlareSolverrMode(query('flareSolverrMode').value);
+                    config.FlareSolverrUrl = query('flareSolverrUrl').value || '';
+                    config.FlareSolverrTimeoutMs = parseInteger(query('flareSolverrTimeoutMs').value, 60000);
+                    config.CircuitBreakerCooldownMinutes = parseInteger(query('circuitBreakerCooldownMinutes').value, 15);
+                    config.EnableScheduledTask = query('enableScheduledTask').checked;
+                    config.ScheduledTaskMaxItemsPerRun = parseInteger(query('scheduledTaskMaxItemsPerRun').value, 0);
+
+                    ApiClient.updatePluginConfiguration(pluginId, config).then(function (result) {
+                        Dashboard.processPluginConfigurationUpdateResult(result);
+                        Dashboard.hideLoadingMsg();
+                    }).catch(function () {
+                        Dashboard.hideLoadingMsg();
+                    });
+                }).catch(function () {
+                    Dashboard.hideLoadingMsg();
+                });
+            }
+
+            page.addEventListener('pageshow', loadConfiguration);
+            form.addEventListener('submit', function (event) {
+                event.preventDefault();
+                saveConfiguration();
+            });
+        })();
+    </script>
+</div>
+</body>
+</html>

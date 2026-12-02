@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: Build y tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restaurar dependencias
+        run: dotnet restore Jellyfin.Plugin.FilmAffinity.sln
+
+      - name: Compilar (Release)
+        run: dotnet build Jellyfin.Plugin.FilmAffinity.sln -c Release --no-restore
+
+      - name: Ejecutar tests
+        run: dotnet test Jellyfin.Plugin.FilmAffinity.sln -c Release --no-build --verbosity normal
+
+      - name: Comprobar artefactos del plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUTPUT="Jellyfin.Plugin.FilmAffinity/bin/Release/net8.0"
+          test -f "$OUTPUT/Jellyfin.Plugin.FilmAffinity.dll"
+          test -f "$OUTPUT/HtmlAgilityPack.dll"
+          shopt -s nullglob
+          INTRUDERS=( "$OUTPUT"/MediaBrowser.*.dll "$OUTPUT"/Jellyfin.*.dll )
+          for intruder in "${INTRUDERS[@]}"; do
+            name="$(basename "$intruder")"
+            if [ "$name" = "Jellyfin.Plugin.FilmAffinity.dll" ]; then
+              continue
+            fi
+            echo "ERROR: el output del plugin contiene un ensamblado de Jellyfin: $name"
+            exit 1
+          done
+          echo "Artefactos del plugin correctos"
