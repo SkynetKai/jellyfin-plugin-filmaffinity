@@ -193,6 +193,8 @@ public abstract class FilmAffinityProviderBase<TItem, TLookupInfo> : IRemoteMeta
 
     /// <summary>
     /// Resuelve la ficha de FilmAffinity a partir del ID existente o de una búsqueda por título.
+    /// Con ID se pide la ficha; sin ID se usa la tarjeta de búsqueda tal cual (nota y votos
+    /// incluidos) para no gastar una petición HTTP extra ni depender de la ficha.
     /// </summary>
     private async Task<FilmAffinityFilmDetails?> ResolveDetailsAsync(
         TLookupInfo info,
@@ -230,7 +232,15 @@ public abstract class FilmAffinityProviderBase<TItem, TLookupInfo> : IRemoteMeta
                 continue;
             }
 
-            return await _client.GetFilmDetailsAsync(best.FilmAffinityId, cancellationToken).ConfigureAwait(false);
+            _logger.LogDebug(
+                "FilmAffinity: '{Query}' devuelve {Id} '{Title}' ({Year}) con nota {Rating} y {Votes} votos; se usa la tarjeta",
+                searchTitle,
+                best.FilmAffinityId,
+                best.CleanTitle ?? best.Title,
+                best.Year,
+                best.Rating,
+                best.VoteCount);
+            return best.ToDetails();
         }
 
         return null;

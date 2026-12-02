@@ -23,9 +23,6 @@ public sealed class FilmAffinityMovieExternalId : IExternalId
     public ExternalIdMediaType? Type => ExternalIdMediaType.Movie;
 
     /// <inheritdoc />
-    public string? UrlFormatString => null;
-
-    /// <inheritdoc />
     public bool Supports(IHasProviderIds item) => item is Movie;
 }
 
@@ -42,9 +39,6 @@ public sealed class FilmAffinitySeriesExternalId : IExternalId
 
     /// <inheritdoc />
     public ExternalIdMediaType? Type => ExternalIdMediaType.Series;
-
-    /// <inheritdoc />
-    public string? UrlFormatString => null;
 
     /// <inheritdoc />
     public bool Supports(IHasProviderIds item) => item is Series;

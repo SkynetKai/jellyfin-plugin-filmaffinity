@@ -19,10 +19,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Configurar .NET 8
+      - name: Configurar .NET 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Calcular versión
         id: version
@@ -41,7 +41,7 @@ jobs:
         run: dotnet restore Jellyfin.Plugin.FilmAffinity.sln
 
       - name: Ejecutar tests (Release)
-        run: dotnet test Jellyfin.Plugin.FilmAffinity.sln -c Release --no-restore
+        run: dotnet test Jellyfin.Plugin.FilmAffinity.sln -c Release --no-restore --filter "Category!=Live"
 
       - name: Compilar y publicar (Release)
         env:
@@ -49,7 +49,7 @@ jobs:
         run: >
           dotnet publish Jellyfin.Plugin.FilmAffinity/Jellyfin.Plugin.FilmAffinity.csproj
           -c Release
-          -f net8.0
+          -f net10.0
           --no-restore
           -p:Version=${ASSEMBLY_VERSION}
           -o dist/plugin
@@ -59,6 +59,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.assembly_version }}
           REPOSITORY_OWNER: ${{ github.repository_owner }}
+          TARGET_ABI: "12.4.0.0"
         run: |
           set -euo pipefail
           mkdir -p dist/package
@@ -82,7 +83,7 @@ jobs:
               "name": "FilmAffinity",
               "overview": "Puntuaciones y enlaces de FilmAffinity para películas y series de Jellyfin",
               "owner": os.environ["REPOSITORY_OWNER"],
-              "targetAbi": "10.10.0.0",
+              "targetAbi": os.environ["TARGET_ABI"],
               "timestamp": os.environ["TIMESTAMP"],
               "version": os.environ["VERSION"],
               "status": "Active",
@@ -122,6 +123,7 @@ jobs:
           CHECKSUM: ${{ steps.checksum.outputs.checksum }}
           REPOSITORY: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TARGET_ABI: "12.4.0.0"
         run: |
           set -euo pipefail
 
@@ -149,11 +151,13 @@ jobs:
               manifest = json.load(handle)
 
           entry = manifest[0]
+          # Se conservan las entradas existentes (p. ej. 1.0.0.0) y solo se reemplaza
+          # una entrada previa con la misma versión, si la hubiera.
           entry["versions"] = [v for v in entry.get("versions", []) if v.get("version") != version]
           entry["versions"].insert(0, {
               "version": version,
               "changelog": f"Versión {version}.",
-              "targetAbi": "10.10.0.0",
+              "targetAbi": os.environ["TARGET_ABI"],
               "sourceUrl": source_url,
               "checksum": checksum,
               "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

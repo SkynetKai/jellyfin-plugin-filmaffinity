@@ -17,10 +17,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configurar .NET 8
+      - name: Configurar .NET 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Restaurar dependencias
         run: dotnet restore Jellyfin.Plugin.FilmAffinity.sln
@@ -29,13 +29,13 @@ jobs:
         run: dotnet build Jellyfin.Plugin.FilmAffinity.sln -c Release --no-restore
 
       - name: Ejecutar tests
-        run: dotnet test Jellyfin.Plugin.FilmAffinity.sln -c Release --no-build --verbosity normal
+        run: dotnet test Jellyfin.Plugin.FilmAffinity.sln -c Release --no-build --filter "Category!=Live" --verbosity normal
 
       - name: Comprobar artefactos del plugin
         shell: bash
         run: |
           set -euo pipefail
-          OUTPUT="Jellyfin.Plugin.FilmAffinity/bin/Release/net8.0"
+          OUTPUT="Jellyfin.Plugin.FilmAffinity/bin/Release/net10.0"
           test -f "$OUTPUT/Jellyfin.Plugin.FilmAffinity.dll"
           test -f "$OUTPUT/HtmlAgilityPack.dll"
           shopt -s nullglob

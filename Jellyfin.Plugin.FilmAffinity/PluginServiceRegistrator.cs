@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http;
 using Jellyfin.Plugin.FilmAffinity.Caching;
 using Jellyfin.Plugin.FilmAffinity.Client;
 using Jellyfin.Plugin.FilmAffinity.Matching;
@@ -21,9 +22,16 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
     {
         serviceCollection.TryAddSingleton(TimeProvider.System);
 
+        // FilmAffinity (Cloudflare) responde 403 a HTTP/2 desde servidores Linux: con HTTP/1.1
+        // la misma petición devuelve 200, así que el cliente de FilmAffinity se fuerza a HTTP/1.1.
         serviceCollection
             .AddHttpClient(FilmAffinityClient.HttpClientName)
-            .ConfigureHttpClient(client => client.Timeout = TimeSpan.FromSeconds(30))
+            .ConfigureHttpClient(client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(30);
+                client.DefaultRequestVersion = HttpVersion.Version11;
+                client.DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
+            })
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
             {
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli

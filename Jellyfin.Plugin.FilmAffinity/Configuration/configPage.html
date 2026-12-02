@@ -143,10 +143,11 @@
                     </div>
 
                     <div class="inputContainer">
-                        <label class="inputLabel inputLabelUnfocused" for="scheduledTaskMaxItemsPerRun">Máximo de elementos por ejecución</label>
-                        <input is="emby-input" type="number" id="scheduledTaskMaxItemsPerRun" min="0" step="1" />
+                        <label class="inputLabel inputLabelUnfocused" for="scheduledTaskMaxRequestsPerRun">Máximo de peticiones a FilmAffinity por ejecución (0 = sin límite)</label>
+                        <input is="emby-input" type="number" id="scheduledTaskMaxRequestsPerRun" min="0" step="1" />
                         <div class="fieldDescription">
-                            Límite de elementos procesados en cada ejecución. <code>0</code> significa sin límite (toda la biblioteca).
+                            Los elementos en caché no cuentan. La tarea recorre toda la biblioteca y se detiene limpiamente
+                            cuando agota el cupo, dejando el resto para la siguiente ejecución.
                         </div>
                     </div>
                 </div>
@@ -226,7 +227,7 @@
                     setValue('flareSolverrUrl', config.FlareSolverrUrl || '');
                     setValue('flareSolverrTimeoutMs', config.FlareSolverrTimeoutMs);
                     setValue('circuitBreakerCooldownMinutes', config.CircuitBreakerCooldownMinutes);
-                    setValue('scheduledTaskMaxItemsPerRun', config.ScheduledTaskMaxItemsPerRun);
+                    setValue('scheduledTaskMaxRequestsPerRun', config.ScheduledTaskMaxRequestsPerRun);
                     query('enableScheduledTask').checked = config.EnableScheduledTask !== false;
                     Dashboard.hideLoadingMsg();
                 }).catch(function () {
@@ -247,7 +248,7 @@
                     config.FlareSolverrTimeoutMs = parseInteger(query('flareSolverrTimeoutMs').value, 60000);
                     config.CircuitBreakerCooldownMinutes = parseInteger(query('circuitBreakerCooldownMinutes').value, 15);
                     config.EnableScheduledTask = query('enableScheduledTask').checked;
-                    config.ScheduledTaskMaxItemsPerRun = parseInteger(query('scheduledTaskMaxItemsPerRun').value, 0);
+                    config.ScheduledTaskMaxRequestsPerRun = parseInteger(query('scheduledTaskMaxRequestsPerRun').value, 0);
 
                     ApiClient.updatePluginConfiguration(pluginId, config).then(function (result) {
                         Dashboard.processPluginConfigurationUpdateResult(result);

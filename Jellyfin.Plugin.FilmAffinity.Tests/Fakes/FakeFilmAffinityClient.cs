@@ -8,6 +8,33 @@ namespace Jellyfin.Plugin.FilmAffinity.Tests.Fakes;
 /// </summary>
 public sealed class FakeFilmAffinityClient : IFilmAffinityClient
 {
+    private long _networkRequestCount;
+
+    /// <inheritdoc />
+    public long NetworkRequestCount => Interlocked.Read(ref _networkRequestCount);
+
+    /// <summary>
+    /// Si es true, cada búsqueda y cada ficha cuentan como una petición de red, salvo las
+    /// consultas/IDs marcados como servidos desde caché. Sirve para probar el cupo de la tarea.
+    /// </summary>
+    public bool CountRequestsAsNetwork { get; set; }
+
+    /// <summary>
+    /// Consultas que se consideran servidas desde caché y por tanto no consumen cupo.
+    /// </summary>
+    public HashSet<string> CachedQueries { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// IDs cuya ficha se considera servida desde caché y por tanto no consume cupo.
+    /// </summary>
+    public HashSet<string> CachedIds { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Suma peticiones de red al contador (útil para simular ejecuciones previas).
+    /// </summary>
+    /// <param name="count">Número de peticiones a sumar.</param>
+    public void AddNetworkRequests(long count = 1) => Interlocked.Add(ref _networkRequestCount, count);
+
     /// <summary>
     /// Función que resuelve fichas por ID.
     /// </summary>
@@ -58,6 +85,11 @@ public sealed class FakeFilmAffinityClient : IFilmAffinityClient
         }
 
         RequestedIds.Add(filmAffinityId);
+        if (CountRequestsAsNetwork && !CachedIds.Contains(filmAffinityId))
+        {
+            Interlocked.Increment(ref _networkRequestCount);
+        }
+
         return Task.FromResult(DetailsResolver(filmAffinityId));
     }
 
@@ -77,6 +109,11 @@ public sealed class FakeFilmAffinityClient : IFilmAffinityClient
         }
 
         RequestedQueries.Add(query);
+        if (CountRequestsAsNetwork && !CachedQueries.Contains(query))
+        {
+            Interlocked.Increment(ref _networkRequestCount);
+        }
+
         return Task.FromResult(SearchResolver(query));
     }
 }

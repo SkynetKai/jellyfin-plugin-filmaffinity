@@ -95,4 +95,32 @@ public sealed class FilmAffinitySearchResult
     /// Indica si el resultado es un cortometraje, vídeo, videojuego u otro formato no cinematográfico.
     /// </summary>
     public bool IsShortOrNonFeature { get; set; }
+
+    /// <summary>
+    /// Puntuación de FilmAffinity en el rango [0, 10], si la tarjeta la incluye.
+    /// </summary>
+    public float? Rating { get; set; }
+
+    /// <summary>
+    /// Número de votos de FilmAffinity, si la tarjeta lo incluye.
+    /// </summary>
+    public int? VoteCount { get; set; }
+
+    /// <summary>
+    /// Proyecta la tarjeta de búsqueda como ficha, para poder usar su nota, sus votos y su ID
+    /// sin pedir la ficha completa a FilmAffinity (una petición HTTP menos por elemento).
+    /// </summary>
+    /// <returns>Ficha equivalente a los datos de la tarjeta.</returns>
+    public FilmAffinityFilmDetails ToDetails()
+        => new()
+        {
+            FilmAffinityId = FilmAffinityId,
+            Rating = Rating,
+            VoteCount = VoteCount,
+            Title = CleanTitle ?? Title,
+            OriginalTitle = OriginalTitle,
+            Year = Year,
+            IsSeries = IsSeries,
+            ThumbnailUrl = ThumbnailUrl
+        };
 }

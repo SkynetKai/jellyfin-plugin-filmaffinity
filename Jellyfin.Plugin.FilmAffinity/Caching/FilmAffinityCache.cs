@@ -45,9 +45,19 @@ public sealed class FilmAffinityCacheEntry
 public sealed class FilmAffinityCacheFile
 {
     /// <summary>
-    /// Versión del formato.
+    /// Versión de esquema que entiende esta build. La 1 guardaba resultados de búsqueda
+    /// mal parseados (títulos duplicados, sin nota, IsSeries incorrecto), así que al cargar
+    /// un fichero con otra versión se descarta entero.
     /// </summary>
-    public int Version { get; set; } = 1;
+    public const int CurrentSchemaVersion = 2;
+
+    /// <summary>
+    /// Versión del esquema del fichero. 0/ausente = fichero anterior a la versión de esquema.
+    /// Sin inicializador a propósito: System.Text.Json conservaría el valor del inicializador al
+    /// deserializar un fichero que no trae la propiedad y aceptaríamos cachés de la v1. Solo se
+    /// asigna al escribir el fichero (<see cref="FilmAffinityCache"/>).
+    /// </summary>
+    public int SchemaVersion { get; set; }
 
     /// <summary>
     /// Entradas indexadas por clave.
@@ -408,7 +418,17 @@ public sealed class FilmAffinityCache
             }
 
             var file = JsonSerializer.Deserialize<FilmAffinityCacheFile>(json, SerializerOptions);
-            if (file?.Entries is not null)
+            if (file is null || file.SchemaVersion != FilmAffinityCacheFile.CurrentSchemaVersion)
+            {
+                _logger?.LogInformation(
+                    "Caché de FilmAffinity en {Path} con versión de esquema {Version} (se espera {Expected}); se descarta entera y se empieza de cero",
+                    _filePath,
+                    file?.SchemaVersion ?? 0,
+                    FilmAffinityCacheFile.CurrentSchemaVersion);
+                return _entries;
+            }
+
+            if (file.Entries is not null)
             {
                 _entries = new Dictionary<string, FilmAffinityCacheEntry>(file.Entries, StringComparer.Ordinal);
             }
@@ -433,7 +453,11 @@ public sealed class FilmAffinityCache
                 Directory.CreateDirectory(directory);
             }
 
-            var payload = new FilmAffinityCacheFile { Entries = entries };
+            var payload = new FilmAffinityCacheFile
+            {
+                SchemaVersion = FilmAffinityCacheFile.CurrentSchemaVersion,
+                Entries = entries
+            };
             var json = JsonSerializer.Serialize(payload, SerializerOptions);
 
             // Escritura atómica: fichero temporal + replace/move.

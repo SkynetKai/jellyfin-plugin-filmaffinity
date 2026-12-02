@@ -9,6 +9,10 @@ namespace Jellyfin.Plugin.FilmAffinity.Tests;
 
 public sealed class FilmAffinityCacheTests : IDisposable
 {
+    // Instante y marca de tiempo de una entrada recién guardada: siempre dentro del TTL.
+    private static readonly DateTimeOffset FreshEntryNow = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
+    private const string FreshEntryTimestamp = "2026-01-01T00:00:00+00:00";
+
     private readonly string _directory;
     private readonly string _filePath;
 
@@ -122,6 +126,67 @@ public sealed class FilmAffinityCacheTests : IDisposable
     }
 
     [Fact]
+    public void StoreFilm_WritesCurrentSchemaVersionInTheCacheFile()
+    {
+        var cache = CreateCache();
+        cache.StoreFilm("es", "123456", Details("123456", 8.4f, 1000), 7);
+
+        using var document = JsonDocument.Parse(File.ReadAllText(_filePath));
+        Assert.True(document.RootElement.TryGetProperty("schemaVersion", out var schemaVersion));
+        Assert.Equal(FilmAffinityCacheFile.CurrentSchemaVersion, schemaVersion.GetInt32());
+        Assert.True(FilmAffinityCacheFile.CurrentSchemaVersion >= 2);
+    }
+
+    [Fact]
+    public void LegacyCacheFileWithoutSchemaVersion_IsDiscardedEvenWithFreshEntries()
+    {
+        // Caché de la v1: sin "schemaVersion" y con resultados de búsqueda mal parseados.
+        // La entrada está DENTRO del TTL (fetchedAtUtc = ahora), así que solo el descarte por
+        // versión de esquema puede impedir que se sirva: si se acepta el fichero, el test falla.
+        var time = new FakeTimeProvider(FreshEntryNow);
+        File.WriteAllText(_filePath, CacheJson(schemaProperties: string.Empty, FreshEntryTimestamp));
+
+        var cache = CreateCache(time);
+
+        Assert.False(cache.TryGetFilm("es", "123456", 7, out _));
+    }
+
+    [Fact]
+    public void CacheFileWithDifferentSchemaVersion_IsDiscardedEvenWithFreshEntries()
+    {
+        var time = new FakeTimeProvider(FreshEntryNow);
+        File.WriteAllText(_filePath, CacheJson("\"schemaVersion\":99,", FreshEntryTimestamp));
+
+        var cache = CreateCache(time);
+
+        Assert.False(cache.TryGetFilm("es", "123456", 7, out _));
+
+        // Tras descartar el fichero, la siguiente escritura usa el esquema actual.
+        cache.StoreFilm("es", "654321", Details("654321", 7.5f, 100), 7);
+        using var document = JsonDocument.Parse(File.ReadAllText(_filePath));
+        Assert.Equal(
+            FilmAffinityCacheFile.CurrentSchemaVersion,
+            document.RootElement.GetProperty("schemaVersion").GetInt32());
+    }
+
+    [Fact]
+    public void CacheFileWithCurrentSchemaVersionAndFreshEntries_IsReused()
+    {
+        // Control: con la versión de esquema actual y una entrada dentro del TTL la caché SÍ se usa.
+        var time = new FakeTimeProvider(FreshEntryNow);
+        File.WriteAllText(
+            _filePath,
+            CacheJson($"\"schemaVersion\":{FilmAffinityCacheFile.CurrentSchemaVersion},", FreshEntryTimestamp));
+
+        var cache = CreateCache(time);
+
+        Assert.True(cache.TryGetFilm("es", "123456", 7, out var details));
+        Assert.NotNull(details);
+        Assert.Equal(8.4f, details!.Rating!.Value, 3);
+        Assert.Equal(1000, details.VoteCount);
+    }
+
+    [Fact]
     public void StoreFilm_WritesAtomicallyAndLeavesNoTempFile()
     {
         var cache = CreateCache();
@@ -168,6 +233,16 @@ public sealed class FilmAffinityCacheTests : IDisposable
 
     private FilmAffinityCache CreateCache(TimeProvider? timeProvider = null)
         => new(_filePath, timeProvider ?? TimeProvider.System, NullLogger<FilmAffinityCache>.Instance);
+
+    /// <summary>
+    /// Fichero de caché de una sola ficha, con la versión de esquema indicada ("" = sin "schemaVersion").
+    /// </summary>
+    private static string CacheJson(string schemaProperties, string fetchedAtUtc)
+        => "{"
+           + schemaProperties
+           + "\"entries\":{\"film:es:123456\":{\"key\":\"film:es:123456\",\"fetchedAtUtc\":\""
+           + fetchedAtUtc
+           + "\",\"isMiss\":false,\"film\":{\"filmAffinityId\":\"123456\",\"rating\":8.4,\"voteCount\":1000,\"title\":\"El padrino\",\"year\":1972}}}}";
 
     private static FilmAffinityFilmDetails Details(string id, float rating, int votes)
         => new()

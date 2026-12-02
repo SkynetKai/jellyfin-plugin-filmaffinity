@@ -85,7 +85,7 @@ public class FilmAffinityProviderTests
     }
 
     [Fact]
-    public async Task MovieProvider_SearchMatch_PopulatesRating()
+    public async Task MovieProvider_SearchMatch_PopulatesRatingFromSearchCardWithoutFetchingDetails()
     {
         var client = new FakeFilmAffinityClient
         {
@@ -96,10 +96,12 @@ public class FilmAffinityProviderTests
                     FilmAffinityId = "123456",
                     Title = "El padrino",
                     CleanTitle = "El padrino",
-                    Year = 1972
+                    Year = 1972,
+                    Rating = 8.4f,
+                    VoteCount = 1000
                 }
             ],
-            DetailsResolver = _ => Details("123456", 8.4f, 1000)
+            DetailsResolver = _ => Details("123456", 1.0f, 1)
         };
         var provider = CreateMovieProvider(client, new PluginConfiguration());
         var info = new MovieInfo { Name = "El padrino", OriginalTitle = "The Godfather", Year = 1972 };
@@ -108,7 +110,68 @@ public class FilmAffinityProviderTests
 
         Assert.True(result.HasMetadata);
         Assert.Equal(8.4f, result.Item!.CommunityRating!.Value, 3);
+        Assert.Equal("123456", result.Item.ProviderIds["FilmAffinity"]);
         Assert.Equal("The Godfather", client.RequestedQueries.Single());
+
+        // Sin ID no se pide la ficha: la nota sale de la tarjeta de búsqueda.
+        Assert.Empty(client.RequestedIds);
+    }
+
+    [Fact]
+    public async Task MovieProvider_SearchMatchWithoutRating_DoesNotSetCommunityRating()
+    {
+        var client = new FakeFilmAffinityClient
+        {
+            SearchResolver = _ =>
+            [
+                new FilmAffinitySearchResult
+                {
+                    FilmAffinityId = "123456",
+                    Title = "El padrino",
+                    CleanTitle = "El padrino",
+                    Year = 1972,
+                    Rating = null,
+                    VoteCount = null
+                }
+            ],
+            DetailsResolver = _ => Details("123456", 8.4f, 1000)
+        };
+        var provider = CreateMovieProvider(client, new PluginConfiguration());
+        var info = new MovieInfo { Name = "El padrino", Year = 1972 };
+
+        var result = await provider.GetMetadata(info, CancellationToken.None);
+
+        Assert.True(result.HasMetadata);
+        Assert.Null(result.Item!.CommunityRating);
+        Assert.Equal("123456", result.Item.ProviderIds["FilmAffinity"]);
+        Assert.Empty(client.RequestedIds);
+    }
+
+    [Fact]
+    public async Task MovieProvider_SearchMatchWithTooFewVotes_DoesNotSetCommunityRating()
+    {
+        var client = new FakeFilmAffinityClient
+        {
+            SearchResolver = _ =>
+            [
+                new FilmAffinitySearchResult
+                {
+                    FilmAffinityId = "123456",
+                    Title = "El padrino",
+                    CleanTitle = "El padrino",
+                    Year = 1972,
+                    Rating = 8.4f,
+                    VoteCount = 5
+                }
+            ]
+        };
+        var provider = CreateMovieProvider(client, new PluginConfiguration { MinimumVotes = 100 });
+        var info = new MovieInfo { Name = "El padrino", Year = 1972 };
+
+        var result = await provider.GetMetadata(info, CancellationToken.None);
+
+        Assert.True(result.HasMetadata);
+        Assert.Null(result.Item!.CommunityRating);
     }
 
     [Fact]
@@ -176,7 +239,7 @@ public class FilmAffinityProviderTests
     }
 
     [Fact]
-    public async Task SeriesProvider_MatchSeries_PopulatesRating()
+    public async Task SeriesProvider_MatchSeries_PopulatesRatingFromSearchCardWithoutFetchingDetails()
     {
         var client = new FakeFilmAffinityClient
         {
@@ -188,14 +251,16 @@ public class FilmAffinityProviderTests
                     Title = "Breaking Bad (Serie de TV)",
                     CleanTitle = "Breaking Bad",
                     Year = 2008,
-                    IsSeries = true
+                    IsSeries = true,
+                    Rating = 9.0f,
+                    VoteCount = 123456
                 }
             ],
             DetailsResolver = _ => new FilmAffinityFilmDetails
             {
                 FilmAffinityId = "555555",
-                Rating = 9.0f,
-                VoteCount = 123456,
+                Rating = 1.0f,
+                VoteCount = 1,
                 Title = "Breaking Bad",
                 Year = 2008,
                 IsSeries = true
@@ -211,6 +276,7 @@ public class FilmAffinityProviderTests
         Assert.Equal("555555", result.Item.ProviderIds["FilmAffinity"]);
         Assert.Null(result.Item.Name);
         Assert.Null(result.Item.Overview);
+        Assert.Empty(client.RequestedIds);
     }
 
     [Fact]
@@ -309,15 +375,17 @@ public class FilmAffinityProviderTests
                         FilmAffinityId = "777777",
                         Title = "El viaje de Chihiro",
                         CleanTitle = "El viaje de Chihiro",
-                        Year = 2001
+                        Year = 2001,
+                        Rating = 8.6f,
+                        VoteCount = 500000
                     }
                 ]
                 : [],
             DetailsResolver = id => new FilmAffinityFilmDetails
             {
                 FilmAffinityId = id,
-                Rating = 8.6f,
-                VoteCount = 500000,
+                Rating = 1.0f,
+                VoteCount = 1,
                 Title = "El viaje de Chihiro",
                 Year = 2001
             }
@@ -368,13 +436,6 @@ public class FilmAffinityProviderTests
         var result = Assert.Single(results);
         Assert.Equal("888888", result.ProviderIds["FilmAffinity"]);
         Assert.Equal(["기생충", "Parásitos"], client.RequestedQueries);
-    }
-
-    [Fact]
-    public void ExternalIds_DoNotExposeHardcodedUrlFormat()
-    {
-        Assert.Null(new FilmAffinityMovieExternalId().UrlFormatString);
-        Assert.Null(new FilmAffinitySeriesExternalId().UrlFormatString);
     }
 
     [Theory]

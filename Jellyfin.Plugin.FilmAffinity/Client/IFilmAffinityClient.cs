@@ -8,6 +8,13 @@ namespace Jellyfin.Plugin.FilmAffinity.Client;
 public interface IFilmAffinityClient
 {
     /// <summary>
+    /// Número acumulado de peticiones HTTP reales hechas a FilmAffinity o a FlareSolverr.
+    /// Los aciertos de caché no incrementan el contador; sirve para limitar la tarea
+    /// programada por peticiones de red y no por elementos.
+    /// </summary>
+    long NetworkRequestCount { get; }
+
+    /// <summary>
     /// Obtiene la ficha de una película o serie por su identificador de FilmAffinity.
     /// </summary>
     /// <param name="filmAffinityId">Identificador de FilmAffinity.</param>

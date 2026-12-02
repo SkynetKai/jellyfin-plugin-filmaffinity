@@ -43,6 +43,21 @@ public sealed class FilmAffinityClientTests : IDisposable
     }
 
     [Fact]
+    public async Task GetFilmDetails_SendsRequestAsHttp11()
+    {
+        // Cloudflare devuelve 403 a HTTP/2 desde el servidor Linux del usuario y 200 a HTTP/1.1.
+        var handler = new RecordingHttpMessageHandler(_ => RecordingHttpMessageHandler.Html(FilmAffinityFixtures.SpanishFilmPage));
+        var factory = new StubHttpClientFactory().Map(FilmAffinityClientName, handler);
+        var client = CreateClient(factory, new PluginConfiguration { Locale = "es" });
+
+        await client.GetFilmDetailsAsync("123456", CancellationToken.None);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpVersion.Version11, request.Version);
+        Assert.Equal(HttpVersionPolicy.RequestVersionOrLower, request.VersionPolicy);
+    }
+
+    [Fact]
     public async Task Search_UsesLocaleAndEscapedQuery()
     {
         var handler = new RecordingHttpMessageHandler(_ => RecordingHttpMessageHandler.Html(FilmAffinityFixtures.SearchResultsPage));
@@ -385,6 +400,50 @@ public sealed class FilmAffinityClientTests : IDisposable
         Assert.Equal(
             "https://www.filmaffinity.com/es/search.php?stext=El%20padrino%20%26%20co&stype=title",
             FilmAffinityClient.BuildSearchUrl("es", "El padrino & co"));
+    }
+
+    [Fact]
+    public async Task NetworkRequestCount_IgnoresCacheHitsAndCountsFailuresAndFallbacks()
+    {
+        var handler = new RecordingHttpMessageHandler(_ => RecordingHttpMessageHandler.Html(FilmAffinityFixtures.SpanishFilmPage));
+        var factory = new StubHttpClientFactory().Map(FilmAffinityClientName, handler);
+        var client = CreateClient(factory, new PluginConfiguration { Locale = "es", CacheTtlDays = 7 });
+
+        Assert.Equal(0, client.NetworkRequestCount);
+
+        await client.GetFilmDetailsAsync("123456", CancellationToken.None);
+        Assert.Equal(1, client.NetworkRequestCount);
+
+        // Segundo acceso servido por caché: no consume petición de red.
+        await client.GetFilmDetailsAsync("123456", CancellationToken.None);
+        Assert.Equal(1, client.NetworkRequestCount);
+        Assert.Equal(1, handler.CallCount);
+    }
+
+    [Fact]
+    public async Task NetworkRequestCount_CountsBothDirectAndFlareSolverrRequests()
+    {
+        var direct = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden));
+        var flareJson = JsonSerializer.Serialize(new
+        {
+            status = "ok",
+            solution = new { status = 200, response = FilmAffinityFixtures.SpanishFilmPage }
+        });
+        var flare = new RecordingHttpMessageHandler(_ => RecordingHttpMessageHandler.Json(flareJson));
+        var factory = new StubHttpClientFactory()
+            .Map(FilmAffinityClientName, direct)
+            .Map(FlareClientName, flare);
+        var config = new PluginConfiguration
+        {
+            FlareSolverrMode = FlareSolverrMode.Fallback,
+            FlareSolverrUrl = "http://localhost:8191"
+        };
+        var client = CreateClient(factory, config);
+
+        await client.GetFilmDetailsAsync("123456", CancellationToken.None);
+
+        // Petición directa (bloqueada) + petición real a FlareSolverr.
+        Assert.Equal(2, client.NetworkRequestCount);
     }
 
     private FilmAffinityClient CreateClient(StubHttpClientFactory factory, PluginConfiguration configuration)

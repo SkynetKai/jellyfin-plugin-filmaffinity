@@ -46,7 +46,7 @@ public class PluginManifestTests
                  {
                      "Locale", "RequestDelayMs", "CacheTtlDays", "MinimumVotes", "MinimumMatchScore",
                      "FlareSolverrMode", "FlareSolverrUrl", "FlareSolverrTimeoutMs",
-                     "CircuitBreakerCooldownMinutes", "EnableScheduledTask", "ScheduledTaskMaxItemsPerRun"
+                     "CircuitBreakerCooldownMinutes", "EnableScheduledTask", "ScheduledTaskMaxRequestsPerRun"
                  })
         {
             Assert.Contains("config." + field, html, StringComparison.Ordinal);

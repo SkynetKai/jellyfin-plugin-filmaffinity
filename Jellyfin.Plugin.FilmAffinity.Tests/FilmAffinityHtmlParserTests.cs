@@ -40,13 +40,15 @@ public class FilmAffinityHtmlParserTests
     }
 
     [Fact]
-    public void ParseFilmPage_MissingRating_ReturnsNullRatingAndZeroVotes()
+    public void ParseFilmPage_MissingRating_ReturnsNullRatingAndVotes()
     {
+        // FilmAffinity no sirve el bloque de puntuación cuando la ficha no tiene votos,
+        // así que no hay nota ni número de votos que exponer.
         var details = _parser.ParseFilmPage(FilmAffinityFixtures.FilmPageWithoutRating);
 
         Assert.NotNull(details);
         Assert.Null(details!.Rating);
-        Assert.Equal(0, details.VoteCount);
+        Assert.Null(details.VoteCount);
         Assert.Equal("777777", details.FilmAffinityId);
     }
 
@@ -96,15 +98,16 @@ public class FilmAffinityHtmlParserTests
     }
 
     [Theory]
-    [InlineData(FilmAffinityFixtures.SeriesPage)]
-    [InlineData(FilmAffinityFixtures.MiniSeriesPage)]
-    public void ParseFilmPage_SeriesMarkers_DetectsSeries(string html)
+    [InlineData(FilmAffinityFixtures.SeriesPage, "Breaking Bad")]
+    [InlineData(FilmAffinityFixtures.MiniSeriesPage, "Chernobyl")]
+    public void ParseFilmPage_SeriesBadgeAndGenre_DetectsSeriesAndCleansTitle(string html, string expectedTitle)
     {
         var details = _parser.ParseFilmPage(html);
 
         Assert.NotNull(details);
         Assert.True(details!.IsSeries);
         Assert.NotNull(details.Rating);
+        Assert.Equal(expectedTitle, details.Title);
     }
 
     [Fact]
@@ -131,7 +134,10 @@ public class FilmAffinityHtmlParserTests
         Assert.Equal("111111", results[0].FilmAffinityId);
         Assert.Equal("El padrino", results[0].CleanTitle);
         Assert.Equal(1972, results[0].Year);
-        Assert.Equal("https://pics.filmaffinity.com/padrino.jpg", results[0].ThumbnailUrl);
+        Assert.Equal("https://pics.filmaffinity.com/padrino-111111111-mmed.jpg", results[0].ThumbnailUrl);
+        Assert.Equal("padrino", results[0].OriginalTitle, ignoreCase: true);
+        Assert.Equal(9.0f, results[0].Rating!.Value, 3);
+        Assert.Equal(179178, results[0].VoteCount);
         Assert.False(results[0].IsSeries);
         Assert.False(results[0].IsShortOrNonFeature);
 
@@ -164,6 +170,8 @@ public class FilmAffinityHtmlParserTests
         Assert.Equal("444444", results[0].FilmAffinityId);
         Assert.Equal("Dune", results[0].CleanTitle);
         Assert.Equal(2021, results[0].Year);
+        Assert.Equal("https://pics.filmaffinity.com/dune-222222222-mmed.jpg", results[0].ThumbnailUrl);
+        Assert.Equal("dune", results[0].OriginalTitle, ignoreCase: true);
         Assert.Equal("555555", results[1].FilmAffinityId);
         Assert.Equal("Dune: Parte dos", results[1].CleanTitle);
     }
@@ -226,35 +234,12 @@ public class FilmAffinityHtmlParserTests
     }
 
     [Fact]
-    public void ParseSearchResults_YearInYeWSelector_IsParsed()
-    {
-        var html = """
-            <html>
-            <body>
-                <div class="se-it">
-                    <div class="mc-info-container">
-                        <div class="mc-title"><a href="/es/film121212.html">El padrino</a></div>
-                        <div class="ye-w">1972</div>
-                    </div>
-                </div>
-            </body>
-            </html>
-            """;
-
-        var results = _parser.ParseSearchResults(html);
-
-        var result = Assert.Single(results);
-        Assert.Equal("121212", result.FilmAffinityId);
-        Assert.Equal(1972, result.Year);
-    }
-
-    [Fact]
-    public void ParseFilmPage_OgTitleWithSeriesMarker_DetectsSeries()
+    public void ParseFilmPage_OgTitleWithSeriesMarker_DetectsSeriesAndCleansTitle()
     {
         var html = """
             <html>
             <head>
-                <meta property="og:title" content="Breaking Bad (Serie de TV)" />
+                <meta property="og:title" content="Breaking Bad (Serie de TV) (2008)" />
                 <link rel="canonical" href="https://www.filmaffinity.com/es/film454545.html" />
             </head>
             <body></body>
@@ -265,7 +250,7 @@ public class FilmAffinityHtmlParserTests
 
         Assert.NotNull(details);
         Assert.True(details!.IsSeries);
-        Assert.Equal("Breaking Bad (Serie de TV)", details.Title);
+        Assert.Equal("Breaking Bad", details.Title);
     }
 
     [Fact]

@@ -92,7 +92,8 @@ public class RefreshFilmAffinityRatingsTask : IScheduledTask
         [
             new TaskTriggerInfo
             {
-                Type = TaskTriggerInfo.TriggerInterval,
+                // En Jellyfin 12.x Type es TaskTriggerInfoType (enum); en 10.10 era string.
+                Type = TaskTriggerInfoType.IntervalTrigger,
                 IntervalTicks = TimeSpan.FromDays(1).Ticks
             }
         ];
@@ -109,14 +110,29 @@ public class RefreshFilmAffinityRatingsTask : IScheduledTask
             return;
         }
 
-        var items = GetItemsToRefresh(config);
+        var items = OrderForRefresh(GetItemsToRefresh(config));
         var total = items.Count;
         _logger.LogInformation("FilmAffinity: refrescando {Count} elementos", total);
 
+        // El cupo de la ejecución se mide en peticiones de red, no en elementos: un elemento
+        // servido desde caché no consume cupo y uno que necesita búsqueda y ficha consume dos
+        // (o una, porque sin ID ya solo se pide la búsqueda).
+        var requestLimit = config.ScheduledTaskMaxRequestsPerRun;
+        var initialRequests = _client.NetworkRequestCount;
         var processed = 0;
+
         foreach (var item in items)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            if (requestLimit > 0 && _client.NetworkRequestCount - initialRequests >= requestLimit)
+            {
+                _logger.LogInformation(
+                    "FilmAffinity: alcanzado el límite de {Limit} peticiones de esta ejecución; quedan {Pending} elementos sin procesar (se retomarán en la próxima)",
+                    requestLimit,
+                    total - processed);
+                break;
+            }
 
             FilmAffinityRefreshOutcome outcome;
             try
@@ -163,14 +179,17 @@ public class RefreshFilmAffinityRatingsTask : IScheduledTask
             Recursive = true
         };
 
-        var items = _libraryManager.GetItemList(query) ?? [];
-        if (config.ScheduledTaskMaxItemsPerRun > 0)
-        {
-            return items.Take(config.ScheduledTaskMaxItemsPerRun).ToList();
-        }
-
-        return items;
+        return _libraryManager.GetItemList(query) ?? [];
     }
+
+    /// <summary>
+    /// Ordena los elementos dejando delante los que aún no tienen ID de FilmAffinity: son los
+    /// que necesitan red para buscar y así el cupo de peticiones se aprovecha en lo más útil.
+    /// </summary>
+    private static List<BaseItem> OrderForRefresh(IEnumerable<BaseItem> items)
+        => items
+            .OrderBy(item => GetProviderId(item) is null ? 0 : 1)
+            .ToList();
 
     /// <summary>
     /// Refresca la puntuación y el ID de FilmAffinity de un único elemento.
@@ -227,11 +246,10 @@ public class RefreshFilmAffinityRatingsTask : IScheduledTask
                         continue;
                     }
 
-                    details = await _client.GetFilmDetailsAsync(best.FilmAffinityId, cancellationToken).ConfigureAwait(false);
-                    if (details is not null)
-                    {
-                        break;
-                    }
+                    // La nota sale de la tarjeta de búsqueda: no se pide la ficha, que sería
+                    // una petición HTTP extra por cada elemento sin ID.
+                    details = best.ToDetails();
+                    break;
                 }
             }
         }

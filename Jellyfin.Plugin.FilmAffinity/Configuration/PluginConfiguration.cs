@@ -46,7 +46,7 @@ public class PluginConfiguration : BasePluginConfiguration
     private int _flareSolverrTimeoutMs = 60000;
     private int _circuitBreakerCooldownMinutes = 15;
     private bool _enableScheduledTask = true;
-    private int _scheduledTaskMaxItemsPerRun;
+    private int _scheduledTaskMaxRequestsPerRun;
 
     /// <summary>
     /// Locale usado en las URLs de FilmAffinity (es, en, mx, ...). Por defecto "es".
@@ -135,12 +135,13 @@ public class PluginConfiguration : BasePluginConfiguration
     }
 
     /// <summary>
-    /// Máximo de elementos procesados por ejecución de la tarea (0 = sin límite).
+    /// Máximo de peticiones a FilmAffinity por ejecución de la tarea (0 = sin límite).
+    /// Los elementos servidos desde caché no consumen cupo.
     /// </summary>
-    public int ScheduledTaskMaxItemsPerRun
+    public int ScheduledTaskMaxRequestsPerRun
     {
-        get => _scheduledTaskMaxItemsPerRun;
-        set => _scheduledTaskMaxItemsPerRun = Math.Max(0, value);
+        get => _scheduledTaskMaxRequestsPerRun;
+        set => _scheduledTaskMaxRequestsPerRun = Math.Max(0, value);
     }
 
     /// <summary>
@@ -185,7 +186,7 @@ public class PluginConfiguration : BasePluginConfiguration
             FlareSolverrTimeoutMs = FlareSolverrTimeoutMs,
             CircuitBreakerCooldownMinutes = CircuitBreakerCooldownMinutes,
             EnableScheduledTask = EnableScheduledTask,
-            ScheduledTaskMaxItemsPerRun = ScheduledTaskMaxItemsPerRun
+            ScheduledTaskMaxRequestsPerRun = ScheduledTaskMaxRequestsPerRun
         };
     }
 

@@ -14,7 +14,7 @@ namespace Jellyfin.Plugin.FilmAffinity.Tests;
 public class RefreshFilmAffinityRatingsTaskTests
 {
     [Fact]
-    public async Task RefreshItemAsync_ValidRating_UpdatesRatingAndProviderId()
+    public async Task RefreshItemAsync_ValidRating_UpdatesRatingAndProviderIdFromSearchCard()
     {
         var client = new FakeFilmAffinityClient
         {
@@ -25,10 +25,12 @@ public class RefreshFilmAffinityRatingsTaskTests
                     FilmAffinityId = "123456",
                     Title = "El padrino",
                     CleanTitle = "El padrino",
-                    Year = 1972
+                    Year = 1972,
+                    Rating = 8.4f,
+                    VoteCount = 1000
                 }
             ],
-            DetailsResolver = _ => Details("123456", 8.4f, 1000)
+            DetailsResolver = _ => Details("123456", 1.0f, 1)
         };
         var config = new PluginConfiguration { MinimumVotes = 100, MinimumMatchScore = 0.72 };
         var task = new TestableTask(client, config);
@@ -46,6 +48,25 @@ public class RefreshFilmAffinityRatingsTaskTests
         Assert.Equal(8.4f, movie.CommunityRating!.Value, 3);
         Assert.Equal("123456", movie.ProviderIds["FilmAffinity"]);
         Assert.Single(task.UpdatedItems);
+
+        // Sin ID solo se pide la búsqueda: la nota sale de la tarjeta.
+        Assert.Empty(client.RequestedIds);
+    }
+
+    [Fact]
+    public async Task RefreshItemAsync_ExistingId_UsesFilmPage()
+    {
+        var client = new FakeFilmAffinityClient { DetailsResolver = _ => Details("123456", 8.4f, 1000) };
+        var config = new PluginConfiguration();
+        var task = new TestableTask(client, config);
+        var movie = new Movie { Name = "El padrino", ProductionYear = 1972, CommunityRating = 6.5f };
+        movie.ProviderIds["FilmAffinity"] = "123456";
+
+        var outcome = await task.RefreshItemAsync(movie, config, CancellationToken.None);
+
+        Assert.Equal(FilmAffinityRefreshOutcome.Updated, outcome);
+        Assert.Equal(["123456"], client.RequestedIds);
+        Assert.Empty(client.RequestedQueries);
     }
 
     [Fact]
@@ -132,18 +153,13 @@ public class RefreshFilmAffinityRatingsTaskTests
                         FilmAffinityId = "777777",
                         Title = "El viaje de Chihiro",
                         CleanTitle = "El viaje de Chihiro",
-                        Year = 2001
+                        Year = 2001,
+                        Rating = 8.6f,
+                        VoteCount = 500000
                     }
                 ]
                 : [],
-            DetailsResolver = _ => new FilmAffinityFilmDetails
-            {
-                FilmAffinityId = "777777",
-                Rating = 8.6f,
-                VoteCount = 500000,
-                Title = "El viaje de Chihiro",
-                Year = 2001
-            }
+            DetailsResolver = _ => Details("777777", 1.0f, 1)
         };
         var config = new PluginConfiguration();
         var task = new TestableTask(client, config);
@@ -260,13 +276,112 @@ public class RefreshFilmAffinityRatingsTaskTests
     }
 
     [Fact]
-    public void GetDefaultTriggers_ReturnsDailyIntervalUsingStringType()
+    public async Task ExecuteAsync_StopsWhenNetworkRequestBudgetIsExhausted()
+    {
+        var client = new FakeFilmAffinityClient
+        {
+            CountRequestsAsNetwork = true,
+            SearchResolver = _ => []
+        };
+        var config = new PluginConfiguration { ScheduledTaskMaxRequestsPerRun = 2 };
+        var task = new TestableTask(client, config);
+        task.ItemsToRefresh.AddRange(
+        [
+            new Movie { Name = "Pelicula uno", ProductionYear = 2001 },
+            new Movie { Name = "Pelicula dos", ProductionYear = 2002 },
+            new Movie { Name = "Pelicula tres", ProductionYear = 2003 }
+        ]);
+        var progress = new RecordingProgress();
+
+        await task.ExecuteAsync(progress, CancellationToken.None);
+
+        // Dos búsquedas = dos peticiones; la tercera queda para la próxima ejecución.
+        Assert.Equal(["Pelicula uno", "Pelicula dos"], client.RequestedQueries);
+        Assert.Equal(2, client.NetworkRequestCount);
+        Assert.Equal(100d, progress.Values[^1]);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_CacheServedItemsDoNotConsumeBudget()
+    {
+        var client = new FakeFilmAffinityClient
+        {
+            CountRequestsAsNetwork = true,
+            SearchResolver = _ => []
+        };
+        client.CachedQueries.Add("Pelicula cacheada");
+        var config = new PluginConfiguration { ScheduledTaskMaxRequestsPerRun = 1 };
+        var task = new TestableTask(client, config);
+        task.ItemsToRefresh.AddRange(
+        [
+            new Movie { Name = "Pelicula cacheada", ProductionYear = 2001 },
+            new Movie { Name = "Pelicula red uno", ProductionYear = 2002 },
+            new Movie { Name = "Pelicula red dos", ProductionYear = 2003 }
+        ]);
+        var progress = new RecordingProgress();
+
+        await task.ExecuteAsync(progress, CancellationToken.None);
+
+        // La cacheada no consume cupo, así que se procesan ella y una petición de red; la tercera espera.
+        Assert.Equal(["Pelicula cacheada", "Pelicula red uno"], client.RequestedQueries);
+        Assert.Equal(1, client.NetworkRequestCount);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ProcessesItemsWithoutFilmAffinityIdFirst()
+    {
+        var client = new FakeFilmAffinityClient
+        {
+            CountRequestsAsNetwork = true,
+            SearchResolver = _ => [],
+            DetailsResolver = _ => Details("999999", 8.0f, 1000)
+        };
+        var config = new PluginConfiguration { ScheduledTaskMaxRequestsPerRun = 1 };
+        var task = new TestableTask(client, config);
+
+        var conId = new Movie { Name = "Pelicula con id", ProductionYear = 2001 };
+        conId.ProviderIds["FilmAffinity"] = "999999";
+        task.ItemsToRefresh.Add(conId);
+        task.ItemsToRefresh.Add(new Movie { Name = "Pelicula sin id", ProductionYear = 2002 });
+
+        await task.ExecuteAsync(new RecordingProgress(), CancellationToken.None);
+
+        // Primero los elementos sin ID (necesitan búsqueda) y solo uno por el cupo de 1 petición.
+        Assert.Equal(["Pelicula sin id"], client.RequestedQueries);
+        Assert.Empty(client.RequestedIds);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WithoutBudget_ProcessesEveryItem()
+    {
+        var client = new FakeFilmAffinityClient
+        {
+            CountRequestsAsNetwork = true,
+            SearchResolver = _ => []
+        };
+        var config = new PluginConfiguration { ScheduledTaskMaxRequestsPerRun = 0 };
+        var task = new TestableTask(client, config);
+        task.ItemsToRefresh.AddRange(
+        [
+            new Movie { Name = "Pelicula uno", ProductionYear = 2001 },
+            new Movie { Name = "Pelicula dos", ProductionYear = 2002 },
+            new Movie { Name = "Pelicula tres", ProductionYear = 2003 }
+        ]);
+
+        await task.ExecuteAsync(new RecordingProgress(), CancellationToken.None);
+
+        Assert.Equal(3, client.RequestedQueries.Count);
+    }
+
+    [Fact]
+    public void GetDefaultTriggers_ReturnsDailyIntervalUsingEnumType()
     {
         var task = new TestableTask(new FakeFilmAffinityClient(), new PluginConfiguration());
 
         var trigger = Assert.Single(task.GetDefaultTriggers());
 
-        Assert.Equal(MediaBrowser.Model.Tasks.TaskTriggerInfo.TriggerInterval, trigger.Type);
+        // En Jellyfin 12.x el tipo del trigger es un enum (TaskTriggerInfoType).
+        Assert.Equal(MediaBrowser.Model.Tasks.TaskTriggerInfoType.IntervalTrigger, trigger.Type);
         Assert.Equal(TimeSpan.FromDays(1).Ticks, trigger.IntervalTicks);
     }
 

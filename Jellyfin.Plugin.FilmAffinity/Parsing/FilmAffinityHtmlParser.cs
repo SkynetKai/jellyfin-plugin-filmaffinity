@@ -9,6 +9,9 @@ namespace Jellyfin.Plugin.FilmAffinity.Parsing;
 
 /// <summary>
 /// Parser de HTML de FilmAffinity (fichas y resultados de búsqueda).
+/// Trabaja contra la estructura real servida por FilmAffinity (capturas de 2026-12-02):
+/// tarjetas <c>div.movie-card</c> dentro de <c>li.se-it</c> y fichas con <c>#main-title</c>,
+/// <c>#movie-rat-avg</c>, <c>#movie-count-rat</c> y <c>dl.movie-info</c>.
 /// </summary>
 public sealed class FilmAffinityHtmlParser
 {
@@ -32,6 +35,17 @@ public sealed class FilmAffinityHtmlParser
         "(S)"
     ];
 
+    /// <summary>
+    /// Tipos que FilmAffinity muestra en <c>span.type</c> dentro de las tarjetas de búsqueda.
+    /// </summary>
+    private static readonly string[] SeriesTypes = ["Serie", "Miniserie", "TV Series", "TV Miniseries"];
+
+    // "Episodio"/"Episode": FilmAffinity devuelve episodios sueltos en las búsquedas por título
+    // (span.type = "Episodio" en /es/, "Episode" en /en/). No son largometrajes ni series:
+    // se marcan como no-largometraje para que el matcher de películas los descarte.
+    private static readonly string[] NonFeatureTypes =
+        ["Cortometraje", "Corto", "Videoclip", "Videojuego", "Episodio", "Episode"];
+
     private static readonly Regex FilmIdRegex = new(@"/film(\d+)\.html", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex YearRegex = new(@"\b(18|19|20)\d{2}\b", RegexOptions.Compiled);
@@ -49,6 +63,14 @@ public sealed class FilmAffinityHtmlParser
         RegexOptions.Compiled);
 
     private static readonly Regex AkaSuffixRegex = new(@"\s*\(aka.*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// Extrae el slug del título original de la URL del póster
+    /// (<c>the_godfather-488102675-mmed.jpg</c> =&gt; <c>the_godfather</c>).
+    /// </summary>
+    private static readonly Regex PosterSlugRegex = new(
+        @"pics\.filmaffinity\.com/(?<slug>[^/]+?)-\d+-(?:[a-z0-9]+)\.(?:jpe?g|png|webp|gif)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>
     /// Extrae la ficha de una página de película o serie.
@@ -70,7 +92,11 @@ public sealed class FilmAffinityHtmlParser
         }
 
         var jsonLd = CollectJsonLd(document);
-        var title = ExtractTitle(document) ?? ExtractJsonLdName(jsonLd);
+        var rawOgTitle = Attr(
+            document.DocumentNode.SelectSingleNode("//meta[translate(@property,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='og:title']"),
+            "content");
+
+        var title = ExtractTitle(document, rawOgTitle) ?? ExtractJsonLdName(jsonLd);
         var id = ExtractFilmId(document, fallbackId);
 
         if (string.IsNullOrWhiteSpace(title) && id is null)
@@ -78,7 +104,7 @@ public sealed class FilmAffinityHtmlParser
             return null;
         }
 
-        var details = new FilmAffinityFilmDetails
+        return new FilmAffinityFilmDetails
         {
             FilmAffinityId = id,
             Title = title,
@@ -86,11 +112,9 @@ public sealed class FilmAffinityHtmlParser
             VoteCount = ExtractVoteCount(document, jsonLd),
             OriginalTitle = ExtractOriginalTitle(document),
             Year = ExtractYear(document, jsonLd, title),
-            IsSeries = DetectIsSeries(jsonLd, title, null),
+            IsSeries = DetectFilmIsSeries(document, jsonLd, title, rawOgTitle),
             ThumbnailUrl = ExtractFilmThumbnail(document)
         };
-
-        return details;
     }
 
     /// <summary>
@@ -112,38 +136,21 @@ public sealed class FilmAffinityHtmlParser
             return results;
         }
 
-        var cards = SelectSearchCards(document);
-        if (cards.Count == 0)
+        // FilmAffinity redirige directamente a la ficha cuando la búsqueda tiene una única coincidencia.
+        // Se comprueba antes que las tarjetas porque las fichas incluyen plantillas
+        // (div.jw-movie-card-templates) con el mismo marcado que las tarjetas de resultados.
+        if (IsFilmDetailPage(document))
         {
-            // Solo es una redirección a ficha si el documento tiene marcadores de ficha reales.
-            // Una página de "sin resultados" con enlaces del sidebar no debe producir un falso positivo.
-            if (!HasFilmPageMarkers(document))
+            var single = BuildSingleResult(document, html);
+            if (single is not null)
             {
-                return results;
-            }
-
-            // FilmAffinity redirige directamente a la ficha cuando hay una única coincidencia.
-            var single = ParseFilmPage(html);
-            if (single is not null && !string.IsNullOrWhiteSpace(single.FilmAffinityId))
-            {
-                var rawTitle = single.Title;
-                results.Add(new FilmAffinitySearchResult
-                {
-                    FilmAffinityId = single.FilmAffinityId,
-                    Title = rawTitle,
-                    CleanTitle = CleanTitle(rawTitle),
-                    OriginalTitle = single.OriginalTitle,
-                    Year = single.Year,
-                    ThumbnailUrl = single.ThumbnailUrl,
-                    IsSeries = single.IsSeries,
-                    IsShortOrNonFeature = DetectNonFeature(null, rawTitle)
-                });
+                results.Add(single);
             }
 
             return results;
         }
 
-        foreach (var card in cards)
+        foreach (var card in SelectSearchCards(document))
         {
             var parsed = ParseSearchCard(card);
             if (parsed is not null)
@@ -265,47 +272,52 @@ public sealed class FilmAffinityHtmlParser
         return digits.Length == 0 ? null : digits;
     }
 
-    private static string? ExtractTitle(HtmlDocument document)
+    private static string? ExtractTitle(HtmlDocument document, string? rawOgTitle)
     {
         var mainTitle = document.DocumentNode.SelectSingleNode("//*[@id='main-title']");
         if (mainTitle is not null)
         {
+            // En la ficha real el nombre está en span[itemprop=name] y el badge de tipo
+            // (span.movie-type > span.type) va aparte, así que se ignora.
+            var nameNode = mainTitle.SelectSingleNode(".//*[@itemprop='name']");
+            var named = CleanTitle(CleanText(nameNode?.InnerText));
+            if (!string.IsNullOrWhiteSpace(named))
+            {
+                return named;
+            }
+
             var clone = mainTitle.CloneNode(true);
-            foreach (var node in clone.SelectNodes(".//span | .//a")?.ToList() ?? [])
+            foreach (var node in clone.SelectNodes(".//*")?.ToList() ?? [])
             {
                 var cssClass = node.GetAttributeValue("class", string.Empty);
-                if (cssClass.Contains("orig", StringComparison.OrdinalIgnoreCase)
-                    || cssClass.Contains("aka", StringComparison.OrdinalIgnoreCase))
+                if (HasClassToken(cssClass, "movie-type")
+                    || HasClassToken(cssClass, "type")
+                    || HasClassToken(cssClass, "orig")
+                    || HasClassToken(cssClass, "aka"))
                 {
                     node.Remove();
                 }
             }
 
-            var text = CleanText(clone.InnerText);
+            var text = CleanTitle(CleanText(clone.InnerText));
             if (!string.IsNullOrWhiteSpace(text))
             {
                 return text;
             }
 
-            text = CleanText(mainTitle.InnerText);
+            text = CleanTitle(CleanText(mainTitle.InnerText));
             if (!string.IsNullOrWhiteSpace(text))
             {
                 return text;
             }
         }
 
-        var ogTitle = Attr(
-            document.DocumentNode.SelectSingleNode("//meta[translate(@property,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='og:title']"),
-            "content");
+        // og:title real: "Los Soprano (Serie de TV) (1999)". El marcador de tipo se usa
+        // para detectar la serie, pero el título expuesto debe quedar limpio.
+        var ogTitle = CleanTitle(CleanText(rawOgTitle));
         if (!string.IsNullOrWhiteSpace(ogTitle))
         {
-            // No se quita el sufijo de tipo aquí: DetectIsSeries necesita verlo.
-            // Para mostrar títulos limpios ya existe CleanTitle.
-            var cleaned = CleanText(ogTitle);
-            if (!string.IsNullOrWhiteSpace(cleaned))
-            {
-                return cleaned;
-            }
+            return ogTitle;
         }
 
         return null;
@@ -455,19 +467,103 @@ public sealed class FilmAffinityHtmlParser
             return null;
         }
 
-        var candidate = Attr(image, "data-src")
-            ?? Attr(image, "src")
-            ?? Attr(image, "content");
+        var candidate = FirstUsableImageUrl(Attr(image, "data-src"), Attr(image, "src"), Attr(image, "content"));
         return NormalizeImageUrl(candidate);
     }
 
-    private static bool DetectIsSeries(IReadOnlyList<JsonElement> jsonLd, string? title, string? extraText)
+    /// <summary>
+    /// Detecta si la ficha corresponde a una serie usando los marcadores reales:
+    /// badge de tipo de #main-title, enlace de género moviegenre.php?genre=TV_*,
+    /// alt/title del póster, og:title y JSON-LD.
+    /// </summary>
+    private static bool DetectFilmIsSeries(
+        HtmlDocument document,
+        IReadOnlyList<JsonElement> jsonLd,
+        string? title,
+        string? rawOgTitle)
     {
-        if (ContainsSeriesMarker(title) || ContainsSeriesMarker(extraText))
+        if (ContainsSeriesMarker(title) || ContainsSeriesMarker(rawOgTitle))
         {
             return true;
         }
 
+        if (ContainsSeriesType(ExtractMainTitleType(document.DocumentNode.SelectSingleNode("//*[@id='main-title']"))))
+        {
+            return true;
+        }
+
+        if (ContainsSeriesMarker(ExtractPosterText(document)))
+        {
+            return true;
+        }
+
+        if (document.DocumentNode.SelectSingleNode("//a[contains(@href,'moviegenre.php?genre=TV_')]") is not null)
+        {
+            return true;
+        }
+
+        var ogType = Attr(
+            document.DocumentNode.SelectSingleNode("//meta[translate(@property,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='og:type']"),
+            "content");
+        if (!string.IsNullOrWhiteSpace(ogType)
+            && (ogType.Contains("tv_show", StringComparison.OrdinalIgnoreCase)
+                || ogType.Contains("tv_series", StringComparison.OrdinalIgnoreCase)
+                || ogType.Contains("tv_episode", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return ContainsSeriesJsonLd(jsonLd);
+    }
+
+    private static bool DetectFilmIsNonFeature(HtmlDocument document)
+    {
+        if (ContainsNonFeatureMarker(ExtractMainTitleType(document.DocumentNode.SelectSingleNode("//*[@id='main-title']"))))
+        {
+            return true;
+        }
+
+        if (ContainsNonFeatureMarker(ExtractPosterText(document)))
+        {
+            return true;
+        }
+
+        var ogTitle = Attr(
+            document.DocumentNode.SelectSingleNode("//meta[translate(@property,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='og:title']"),
+            "content");
+        return ContainsNonFeatureMarker(ogTitle);
+    }
+
+    private static string? ExtractMainTitleType(HtmlNode? mainTitle)
+    {
+        if (mainTitle is null)
+        {
+            return null;
+        }
+
+        var typeNode = mainTitle.SelectSingleNode(".//*[" + ClassTokenPredicate("movie-type") + "]")
+            ?? mainTitle.SelectSingleNode(".//*[" + ClassTokenPredicate("type") + "]");
+        return CleanText(typeNode?.InnerText);
+    }
+
+    private static string? ExtractPosterText(HtmlDocument document)
+    {
+        var container = document.DocumentNode.SelectSingleNode("//*[@id='movie-main-image-container']");
+        if (container is null)
+        {
+            return null;
+        }
+
+        var link = container.SelectSingleNode(".//a[@title]");
+        var image = container.SelectSingleNode(".//img[@alt]");
+        var text = string.Join(
+            " ",
+            new[] { Attr(link, "title"), Attr(image, "alt") }.Where(value => !string.IsNullOrWhiteSpace(value)));
+        return string.IsNullOrWhiteSpace(text) ? null : text;
+    }
+
+    private static bool ContainsSeriesJsonLd(IReadOnlyList<JsonElement> jsonLd)
+    {
         foreach (var element in jsonLd)
         {
             if (!element.TryGetProperty("@type", out var type))
@@ -492,17 +588,26 @@ public sealed class FilmAffinityHtmlParser
         return false;
     }
 
-    private static bool DetectNonFeature(string? cardText, string? title)
-        => ContainsNonFeatureMarker(cardText) || ContainsNonFeatureMarker(title);
+    private static bool ContainsSeriesType(string? typeText)
+        => !string.IsNullOrWhiteSpace(typeText)
+            && SeriesTypes.Any(type => typeText.Contains(type, StringComparison.OrdinalIgnoreCase));
 
-    private static bool HasFilmPageMarkers(HtmlDocument document)
+    private static bool ContainsNonFeatureType(string? typeText)
+        => !string.IsNullOrWhiteSpace(typeText)
+            && NonFeatureTypes.Any(type => typeText.Contains(type, StringComparison.OrdinalIgnoreCase));
+
+    private static bool HasClassToken(string? classAttribute, string token)
+        => !string.IsNullOrWhiteSpace(classAttribute)
+            && $" {classAttribute} ".Contains($" {token} ", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Predicado XPath para localizar un token de clase exacto (evita que "avg" case con "fa-avg-rat-box").
+    /// </summary>
+    private static string ClassTokenPredicate(string token)
+        => $"contains(concat(' ', normalize-space(@class), ' '), ' {token} ')";
+
+    private static bool IsFilmDetailPage(HtmlDocument document)
     {
-        if (document.DocumentNode.SelectSingleNode("//*[@id='main-title']") is not null
-            || document.DocumentNode.SelectSingleNode("//*[@id='movie-rat-avg']") is not null)
-        {
-            return true;
-        }
-
         var canonical = Attr(
             document.DocumentNode.SelectSingleNode("//link[translate(@rel,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='canonical']"),
             "href");
@@ -514,74 +619,205 @@ public sealed class FilmAffinityHtmlParser
         var ogUrl = Attr(
             document.DocumentNode.SelectSingleNode("//meta[translate(@property,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='og:url']"),
             "content");
-        return MatchFilmId(ogUrl) is not null;
+        if (MatchFilmId(ogUrl) is not null)
+        {
+            return true;
+        }
+
+        // Marcadores estructurales exclusivos de una ficha real.
+        return document.DocumentNode.SelectSingleNode("//*[@id='movie-rat-avg']") is not null
+            || document.DocumentNode.SelectSingleNode("//*[@id='movie-count-rat']") is not null
+            || document.DocumentNode.SelectSingleNode("//*[@id='movie-main-image-container']") is not null
+            || document.DocumentNode.SelectSingleNode("//dl[contains(@class,'movie-info')]") is not null;
+    }
+
+    private FilmAffinitySearchResult? BuildSingleResult(HtmlDocument document, string html)
+    {
+        var details = ParseFilmPage(html);
+        if (details is null || string.IsNullOrWhiteSpace(details.FilmAffinityId))
+        {
+            return null;
+        }
+
+        return new FilmAffinitySearchResult
+        {
+            FilmAffinityId = details.FilmAffinityId,
+            Title = details.Title,
+            CleanTitle = CleanTitle(details.Title),
+            OriginalTitle = details.OriginalTitle,
+            Year = details.Year,
+            Rating = details.Rating,
+            VoteCount = details.VoteCount,
+            ThumbnailUrl = details.ThumbnailUrl,
+            IsSeries = details.IsSeries,
+            IsShortOrNonFeature = DetectFilmIsNonFeature(document)
+        };
     }
 
     private static List<HtmlNode> SelectSearchCards(HtmlDocument document)
     {
-        var seIt = document.DocumentNode.SelectNodes("//div[contains(@class,'se-it')]");
-        if (seIt is not null && seIt.Count > 0)
+        var nodes = document.DocumentNode.SelectNodes("//div[" + ClassTokenPredicate("movie-card") + "][@data-movie-id]");
+        if (nodes is null || nodes.Count == 0)
         {
-            return [.. seIt];
+            return [];
         }
 
-        var movieCards = document.DocumentNode.SelectNodes("//div[contains(@class,'movie-card')]");
-        if (movieCards is not null && movieCards.Count > 0)
+        return [.. nodes.Where(node => !IsInsideCardTemplate(node))];
+    }
+
+    private static bool IsInsideCardTemplate(HtmlNode node)
+    {
+        foreach (var ancestor in node.Ancestors())
         {
-            return [.. movieCards];
+            var cssClass = ancestor.GetAttributeValue("class", string.Empty);
+            if (HasClassToken(cssClass, "jw-movie-card-templates") || HasClassToken(cssClass, "modal"))
+            {
+                return true;
+            }
         }
 
-        var infoContainers = document.DocumentNode.SelectNodes("//div[contains(@class,'mc-info-container')]");
-        if (infoContainers is not null && infoContainers.Count > 0)
-        {
-            return [.. infoContainers];
-        }
-
-        return [];
+        return false;
     }
 
     private static FilmAffinitySearchResult? ParseSearchCard(HtmlNode card)
     {
-        var link = card.SelectSingleNode(".//a[contains(@href,'film')]")
-            ?? card.SelectSingleNode(".//a[@href]");
-        var href = Attr(link, "href");
+        var titleContainer = card.SelectSingleNode(".//*[" + ClassTokenPredicate("mc-title") + "]");
+        var titleLink = titleContainer?.SelectSingleNode(".//a[@href]")
+            ?? card.SelectSingleNode(".//a[contains(@href,'/film')]");
 
         var id = DigitsOnly(Attr(card, "data-movie-id"))
-            ?? MatchFilmId(href)
-            ?? DigitsOnly(Attr(card.SelectSingleNode(".//*[@data-movie-id]"), "data-movie-id"));
+            ?? DigitsOnly(Attr(card.SelectSingleNode(".//*[@data-movie-id]"), "data-movie-id"))
+            ?? MatchFilmId(Attr(titleLink, "href"))
+            ?? MatchFilmId(Attr(card.SelectSingleNode(".//a[contains(@href,'/film')]"), "href"));
 
         if (id is null)
         {
             return null;
         }
 
-        var titleNode = card.SelectSingleNode(".//*[contains(@class,'mc-title')]");
-        var rawTitle = CleanText(titleNode?.InnerText);
+        // mc-title contiene dos enlaces (escritorio d-none d-md-inline-block y móvil d-md-none);
+        // se toma siempre el primero para no duplicar el título.
+        var rawTitle = CleanText(titleLink?.InnerText);
         if (string.IsNullOrWhiteSpace(rawTitle))
         {
-            rawTitle = CleanText(link?.InnerText);
+            rawTitle = CleanText(titleContainer?.InnerText);
         }
 
-        var yearNode = card.SelectSingleNode(".//*[contains(@class,'ye-w') or contains(@class,'mc-year')]");
+        var yearNode = card.SelectSingleNode(".//*[" + ClassTokenPredicate("mc-year") + "]");
         var year = MatchYear(yearNode?.InnerText) ?? MatchYear(rawTitle);
 
-        var image = card.SelectSingleNode(".//img");
-        var thumbnail = image is null
-            ? null
-            : NormalizeImageUrl(Attr(image, "data-src") ?? Attr(image, "src"));
-
-        var cardText = CleanText(card.InnerText);
+        var thumbnail = ExtractCardThumbnail(card);
+        var typeText = ExtractCardTypes(card);
+        var posterText = Attr(card.SelectSingleNode(".//img[@alt]"), "alt");
 
         return new FilmAffinitySearchResult
         {
             FilmAffinityId = id,
             Title = rawTitle,
             CleanTitle = CleanTitle(rawTitle),
+            OriginalTitle = ExtractOriginalTitleFromPosterSlug(thumbnail),
             Year = year,
+            Rating = ExtractCardRating(card),
+            VoteCount = ExtractCardVoteCount(card),
             ThumbnailUrl = thumbnail,
-            IsSeries = DetectIsSeries([], rawTitle, cardText),
-            IsShortOrNonFeature = DetectNonFeature(rawTitle, cardText)
+            IsSeries = ContainsSeriesType(typeText) || ContainsSeriesMarker(posterText),
+            IsShortOrNonFeature = ContainsNonFeatureType(typeText) || ContainsNonFeatureMarker(posterText)
         };
+    }
+
+    private static string? ExtractCardTypes(HtmlNode card)
+    {
+        var typeNodes = card.SelectNodes(".//*[" + ClassTokenPredicate("type") + "]");
+        if (typeNodes is null)
+        {
+            return null;
+        }
+
+        var parts = typeNodes
+            .Select(node => CleanText(node.InnerText))
+            .Where(text => !string.IsNullOrWhiteSpace(text));
+        var joined = string.Join(" ", parts);
+        return string.IsNullOrWhiteSpace(joined) ? null : joined;
+    }
+
+    private static float? ExtractCardRating(HtmlNode card)
+    {
+        var node = card.SelectSingleNode(".//*[" + ClassTokenPredicate("avg") + "]");
+        return TryParseRating(CleanText(node?.InnerText), out var rating) ? rating : null;
+    }
+
+    private static int? ExtractCardVoteCount(HtmlNode card)
+    {
+        var node = card.SelectSingleNode(".//*[" + ClassTokenPredicate("count") + "]");
+        var digits = DigitsOnly(CleanText(node?.InnerText));
+        return digits is not null && int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out var votes)
+            ? votes
+            : null;
+    }
+
+    private static string? ExtractCardThumbnail(HtmlNode card)
+    {
+        var image = card.SelectSingleNode(".//div[" + ClassTokenPredicate("mc-poster") + "]//img")
+            ?? card.SelectSingleNode(".//img");
+        if (image is null)
+        {
+            return null;
+        }
+
+        // Las tarjetas usan lazyload: src apunta a /images/empty.gif y la URL real
+        // está en data-srcset (variantes -msmall/-mmed/-large).
+        var fromSrcset = SelectSrcsetUrl(Attr(image, "data-srcset"));
+        var candidate = FirstUsableImageUrl(fromSrcset, Attr(image, "data-src"), Attr(image, "src"));
+        return NormalizeImageUrl(candidate);
+    }
+
+    private static string? SelectSrcsetUrl(string? srcset)
+    {
+        if (string.IsNullOrWhiteSpace(srcset))
+        {
+            return null;
+        }
+
+        var urls = srcset
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(entry => entry.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[0])
+            .Where(url => !string.IsNullOrWhiteSpace(url))
+            .ToList();
+
+        if (urls.Count == 0)
+        {
+            return null;
+        }
+
+        return urls.FirstOrDefault(url => url.Contains("-mmed", StringComparison.OrdinalIgnoreCase))
+            ?? urls[0];
+    }
+
+    private static string? FirstUsableImageUrl(params string?[] candidates)
+        => candidates.FirstOrDefault(candidate => !string.IsNullOrWhiteSpace(candidate) && !IsPlaceholderImage(candidate));
+
+    private static bool IsPlaceholderImage(string? url)
+        => !string.IsNullOrWhiteSpace(url)
+            && (url.Contains("empty.gif", StringComparison.OrdinalIgnoreCase)
+                || url.Contains("blank.gif", StringComparison.OrdinalIgnoreCase)
+                || url.Contains("no-image", StringComparison.OrdinalIgnoreCase));
+
+    private static string? ExtractOriginalTitleFromPosterSlug(string? thumbnailUrl)
+    {
+        if (string.IsNullOrWhiteSpace(thumbnailUrl))
+        {
+            return null;
+        }
+
+        var match = PosterSlugRegex.Match(thumbnailUrl);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        var slug = match.Groups["slug"].Value.Replace('_', ' ').Trim();
+        var cleaned = WhitespaceRegex.Replace(slug, " ").Trim();
+        return cleaned.Length == 0 ? null : cleaned;
     }
 
     private static string? NormalizeImageUrl(string? url)

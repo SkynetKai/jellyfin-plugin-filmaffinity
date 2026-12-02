@@ -43,6 +43,7 @@ public sealed class FilmAffinityClient : IFilmAffinityClient
     private readonly FilmAffinityHtmlParser _parser;
     private readonly ILogger<FilmAffinityClient> _logger;
     private readonly Func<PluginConfiguration> _configurationProvider;
+    private long _networkRequestCount;
 
     /// <summary>
     /// Inicializa el cliente.
@@ -62,6 +63,9 @@ public sealed class FilmAffinityClient : IFilmAffinityClient
         _logger = logger;
         _configurationProvider = configurationProvider ?? (() => Plugin.Instance?.Configuration ?? new PluginConfiguration());
     }
+
+    /// <inheritdoc />
+    public long NetworkRequestCount => Interlocked.Read(ref _networkRequestCount);
 
     /// <inheritdoc />
     public async Task<FilmAffinityFilmDetails?> GetFilmDetailsAsync(string filmAffinityId, CancellationToken cancellationToken)
@@ -231,6 +235,11 @@ public sealed class FilmAffinityClient : IFilmAffinityClient
         {
             await _rateLimiter.WaitForTurnAsync(cancellationToken).ConfigureAwait(false);
             using var request = CreateFilmAffinityRequest(url, config);
+
+            // Cuenta como petición de red solo lo que sale realmente a la red (los aciertos
+            // de caché ya han retornado antes).
+            Interlocked.Increment(ref _networkRequestCount);
+
             using var response = await _httpClientFactory.CreateClient(HttpClientName)
                 .SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken)
                 .ConfigureAwait(false);
@@ -323,6 +332,8 @@ public sealed class FilmAffinityClient : IFilmAffinityClient
                 })
             };
 
+            Interlocked.Increment(ref _networkRequestCount);
+
             using var response = await _httpClientFactory.CreateClient(FlareSolverrClientName)
                 .SendAsync(request, HttpCompletionOption.ResponseContentRead, linkedCts.Token)
                 .ConfigureAwait(false);
@@ -394,7 +405,14 @@ public sealed class FilmAffinityClient : IFilmAffinityClient
 
     private static HttpRequestMessage CreateFilmAffinityRequest(string url, PluginConfiguration config)
     {
-        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        // HTTP/1.1 explícito: Cloudflare devuelve 403 a HTTP/2 desde servidores Linux
+        // y 200 a HTTP/1.1. Se fija también en la petición para no depender solo del
+        // DefaultRequestVersion del HttpClient con nombre.
+        var request = new HttpRequestMessage(HttpMethod.Get, url)
+        {
+            Version = HttpVersion.Version11,
+            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower
+        };
         request.Headers.TryAddWithoutValidation("User-Agent", BrowserUserAgent);
         request.Headers.TryAddWithoutValidation("Accept", BrowserAccept);
         request.Headers.TryAddWithoutValidation("Accept-Language", BuildAcceptLanguage(config.Locale));
