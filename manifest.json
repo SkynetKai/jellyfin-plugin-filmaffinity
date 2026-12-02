@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "2.0.0.0",
+        "changelog": "Versión 2.0.0.0.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/SkynetKai/jellyfin-plugin-filmaffinity/releases/download/v2.0.0.0/Jellyfin.Plugin.FilmAffinity_2.0.0.0.zip",
+        "checksum": "9813e05c33f930947f881e9a71a5b71e",
+        "timestamp": "2026-12-02T14:48:04Z"
+      },
+      {
         "version": "1.0.0.0",
         "changelog": "Versión 1.0.0.0.",
         "targetAbi": "10.10.0.0",
