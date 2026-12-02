@@ -1,5 +1,6 @@
 using System.Reflection;
 using Jellyfin.Plugin.FilmAffinity;
+using Jellyfin.Plugin.FilmAffinity.Configuration;
 using Xunit;
 
 namespace Jellyfin.Plugin.FilmAffinity.Tests;
@@ -46,7 +47,7 @@ public class PluginManifestTests
                  {
                      "Locale", "RequestDelayMs", "CacheTtlDays", "MinimumVotes", "MinimumMatchScore",
                      "FlareSolverrMode", "FlareSolverrUrl", "FlareSolverrTimeoutMs",
-                     "CircuitBreakerCooldownMinutes", "EnableScheduledTask", "ScheduledTaskMaxRequestsPerRun"
+                     "CircuitBreakerCooldownMinutes", "MaxRequestsPerHour", "EnableScheduledTask", "ScheduledTaskMaxRequestsPerRun"
                  })
         {
             Assert.Contains("config." + field, html, StringComparison.Ordinal);
@@ -74,5 +75,20 @@ public class PluginManifestTests
     public void PluginAssembly_HasExpectedFileName()
     {
         Assert.Equal("Jellyfin.Plugin.FilmAffinity.dll", Path.GetFileName(typeof(Plugin).Assembly.Location));
+    }
+
+    [Fact]
+    public void PluginConfiguration_HasSafeAntiBlockDefaultsAndClampsHourlyLimit()
+    {
+        var config = new PluginConfiguration();
+
+        Assert.Equal(5000, config.RequestDelayMs);
+        Assert.Equal(30, config.CacheTtlDays);
+        Assert.Equal(120, config.CircuitBreakerCooldownMinutes);
+        Assert.Equal(50, config.MaxRequestsPerHour);
+        Assert.Equal(50, config.ScheduledTaskMaxRequestsPerRun);
+
+        config.MaxRequestsPerHour = -5;
+        Assert.Equal(0, config.Normalize().MaxRequestsPerHour);
     }
 }

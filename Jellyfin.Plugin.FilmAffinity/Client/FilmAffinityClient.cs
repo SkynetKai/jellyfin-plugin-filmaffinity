@@ -220,9 +220,19 @@ public sealed class FilmAffinityClient : IFilmAffinityClient
 
             // En modo Always los fallos de FlareSolverr cuentan como bloqueo para que el
             // circuit breaker abra tras varios intentos fallidos consecutivos.
-            _rateLimiter.ReportBlock();
+            var flareCooldown = _rateLimiter.ReportBlock();
+            if (flareCooldown.HasValue)
+            {
+                _logger.LogWarning(
+                    "Circuit breaker de FilmAffinity abierto durante {Minutes} min para evitar empeorar el bloqueo",
+                    (int)Math.Ceiling(flareCooldown.Value.TotalMinutes));
+            }
+
             throw new FilmAffinityBlockedException(
-                "FlareSolverrMode=Always y FlareSolverr no está configurado o no ha devuelto una respuesta válida.");
+                "FlareSolverrMode=Always y FlareSolverr no está configurado o no ha devuelto una respuesta válida.")
+            {
+                RetryAfter = flareCooldown
+            };
         }
 
         _rateLimiter.EnsureCircuitClosed();
@@ -230,6 +240,8 @@ public sealed class FilmAffinityClient : IFilmAffinityClient
         string? html = null;
         Exception? directError = null;
         var wasBlocked = false;
+        var isExplicitBlock = false;
+        TimeSpan? retryAfter = null;
 
         try
         {
@@ -248,8 +260,13 @@ public sealed class FilmAffinityClient : IFilmAffinityClient
             if (FilmAffinityBlockDetector.IsBlocked(response.StatusCode, body))
             {
                 wasBlocked = true;
+                isExplicitBlock = true;
+                retryAfter = TryGetRetryAfter(response, _rateLimiter.TimeProvider.GetUtcNow());
                 directError = new FilmAffinityBlockedException(
-                    $"FilmAffinity ha bloqueado la petición (HTTP {(int)response.StatusCode}) para {url}");
+                    $"FilmAffinity ha bloqueado la petición (HTTP {(int)response.StatusCode}) para {url}")
+                {
+                    RetryAfter = retryAfter
+                };
                 _logger.LogWarning("FilmAffinity bloqueó la petición a {Url} con HTTP {Status}", url, (int)response.StatusCode);
             }
             else if (!response.IsSuccessStatusCode)
@@ -296,13 +313,52 @@ public sealed class FilmAffinityClient : IFilmAffinityClient
 
         if (wasBlocked)
         {
-            _rateLimiter.ReportBlock();
-            throw directError as FilmAffinityBlockedException
-                ?? new FilmAffinityBlockedException("FilmAffinity ha bloqueado la petición.", directError);
+            var openedFor = _rateLimiter.ReportBlock(retryAfter, openImmediately: isExplicitBlock);
+            if (openedFor.HasValue)
+            {
+                _logger.LogWarning(
+                    "Circuit breaker de FilmAffinity abierto durante {Minutes} min para evitar empeorar el bloqueo",
+                    (int)Math.Ceiling(openedFor.Value.TotalMinutes));
+            }
+
+            throw new FilmAffinityBlockedException(
+                directError?.Message ?? "FilmAffinity ha bloqueado la petición.",
+                directError is FilmAffinityBlockedException ? directError.InnerException : directError)
+            {
+                RetryAfter = openedFor ?? retryAfter
+            };
         }
 
         throw new HttpRequestException(
             $"No se pudo obtener {url} de FilmAffinity.", directError);
+    }
+
+    internal static TimeSpan? TryGetRetryAfter(HttpResponseMessage response, DateTimeOffset now)
+    {
+        var retryAfter = response.Headers.RetryAfter;
+        if (retryAfter is null)
+        {
+            return null;
+        }
+
+        TimeSpan? delta = null;
+        if (retryAfter.Delta.HasValue)
+        {
+            delta = retryAfter.Delta.Value;
+        }
+        else if (retryAfter.Date.HasValue)
+        {
+            delta = retryAfter.Date.Value - now;
+        }
+
+        if (!delta.HasValue || delta.Value <= TimeSpan.Zero)
+        {
+            return null;
+        }
+
+        return delta.Value > FilmAffinityRateLimiter.MaxCircuitBreakerCooldown
+            ? FilmAffinityRateLimiter.MaxCircuitBreakerCooldown
+            : delta.Value;
     }
 
     private async Task<string?> FetchViaFlareSolverrAsync(string url, PluginConfiguration config, CancellationToken cancellationToken)

@@ -1,7 +1,7 @@
 ---
 name: "FilmAffinity"
 guid: "b8c3f4a1-7e2d-4c9b-9a51-3f6e8d1c2b40"
-version: "2.0.1.0"
+version: "2.0.2.0"
 targetAbi: "12.4.0.0"
 framework: "net10.0"
 owner: "SkynetKai"

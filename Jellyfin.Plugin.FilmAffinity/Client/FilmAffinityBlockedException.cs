@@ -37,4 +37,10 @@ public sealed class FilmAffinityBlockedException : Exception
     /// Tiempo restante de bloqueo, si se conoce.
     /// </summary>
     public TimeSpan? RetryAfter { get; init; }
+
+    /// <summary>
+    /// True cuando el freno procede del presupuesto horario local (<c>MaxRequestsPerHour</c>)
+    /// y no de un bloqueo externo de FilmAffinity/Cloudflare.
+    /// </summary>
+    public bool IsLocalBudgetLimit { get; init; }
 }

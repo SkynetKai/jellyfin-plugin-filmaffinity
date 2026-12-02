@@ -141,6 +141,52 @@ public class RefreshFilmAffinityRatingsTaskTests
     }
 
     [Fact]
+    public async Task RefreshItemAsync_LocalBudgetLimit_ReturnsBudgetExhausted()
+    {
+        var client = new FakeFilmAffinityClient
+        {
+            ExceptionToThrow = new FilmAffinityBlockedException("Límite horario")
+            {
+                IsLocalBudgetLimit = true,
+                RetryAfter = TimeSpan.FromMinutes(30)
+            }
+        };
+        var config = new PluginConfiguration();
+        var task = new TestableTask(client, config);
+        var movie = new Movie { Name = "El padrino", ProductionYear = 1972, CommunityRating = 6.5f };
+
+        var outcome = await task.RefreshItemAsync(movie, config, CancellationToken.None);
+
+        Assert.Equal(FilmAffinityRefreshOutcome.BudgetExhausted, outcome);
+        Assert.Equal(6.5f, movie.CommunityRating!.Value, 3);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenBudgetExhausted_StopsCleanlyWithoutProcessingRemainingItems()
+    {
+        var client = new FakeFilmAffinityClient
+        {
+            SearchExceptionResolver = query => query == "Pelicula uno"
+                ? new FilmAffinityBlockedException("Límite horario") { IsLocalBudgetLimit = true }
+                : null,
+            SearchResolver = _ => []
+        };
+        var config = new PluginConfiguration();
+        var task = new TestableTask(client, config);
+        task.ItemsToRefresh.AddRange(
+        [
+            new Movie { Name = "Pelicula uno", ProductionYear = 2001 },
+            new Movie { Name = "Pelicula dos", ProductionYear = 2002 }
+        ]);
+        var progress = new RecordingProgress();
+
+        await task.ExecuteAsync(progress, CancellationToken.None);
+
+        Assert.Equal(["Pelicula uno"], client.RequestedQueries);
+        Assert.Equal(new[] { 100d }, progress.Values);
+    }
+
+    [Fact]
     public async Task RefreshItemAsync_FallsBackFromOriginalTitleToLocalizedName()
     {
         var client = new FakeFilmAffinityClient

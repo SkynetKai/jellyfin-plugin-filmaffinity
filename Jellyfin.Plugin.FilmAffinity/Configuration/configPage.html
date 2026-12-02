@@ -121,11 +121,20 @@
                     <h2 class="sectionTitle">Protección anti-bloqueo</h2>
 
                     <div class="inputContainer">
-                        <label class="inputLabel inputLabelUnfocused" for="circuitBreakerCooldownMinutes">Enfriamiento del circuit breaker (min)</label>
+                        <label class="inputLabel inputLabelUnfocused" for="circuitBreakerCooldownMinutes">Enfriamiento base del circuit breaker (min)</label>
                         <input is="emby-input" type="number" id="circuitBreakerCooldownMinutes" min="1" step="1" />
                         <div class="fieldDescription">
-                            Tras varios bloqueos consecutivos, el plugin deja de hacer peticiones durante este tiempo para no empeorar
-                            el bloqueo.
+                            Un bloqueo explícito (HTTP 429/403 o reto de Cloudflare) abre el circuit breaker al instante y duplica este
+                            enfriamiento de forma progresiva ante bloqueos seguidos sin éxito (hasta 24 horas).
+                        </div>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="maxRequestsPerHour">Máximo de peticiones por hora (0 = sin límite)</label>
+                        <input is="emby-input" type="number" id="maxRequestsPerHour" min="0" step="1" />
+                        <div class="fieldDescription">
+                            Límite global en ventana móvil de 1 hora para refrescos de metadatos y la tarea programada. Los elementos
+                            servidos desde caché no cuentan.
                         </div>
                     </div>
                 </div>
@@ -227,6 +236,7 @@
                     setValue('flareSolverrUrl', config.FlareSolverrUrl || '');
                     setValue('flareSolverrTimeoutMs', config.FlareSolverrTimeoutMs);
                     setValue('circuitBreakerCooldownMinutes', config.CircuitBreakerCooldownMinutes);
+                    setValue('maxRequestsPerHour', config.MaxRequestsPerHour);
                     setValue('scheduledTaskMaxRequestsPerRun', config.ScheduledTaskMaxRequestsPerRun);
                     query('enableScheduledTask').checked = config.EnableScheduledTask !== false;
                     Dashboard.hideLoadingMsg();
@@ -239,16 +249,17 @@
                 Dashboard.showLoadingMsg();
                 ApiClient.getPluginConfiguration(pluginId).then(function (config) {
                     config.Locale = query('localeSelect').value;
-                    config.RequestDelayMs = parseInteger(query('requestDelayMs').value, 1500);
-                    config.CacheTtlDays = parseInteger(query('cacheTtlDays').value, 7);
+                    config.RequestDelayMs = parseInteger(query('requestDelayMs').value, 5000);
+                    config.CacheTtlDays = parseInteger(query('cacheTtlDays').value, 30);
                     config.MinimumVotes = parseInteger(query('minimumVotes').value, 0);
                     config.MinimumMatchScore = parseDecimal(query('minimumMatchScore').value, 0.72);
                     config.FlareSolverrMode = normalizeFlareSolverrMode(query('flareSolverrMode').value);
                     config.FlareSolverrUrl = query('flareSolverrUrl').value || '';
                     config.FlareSolverrTimeoutMs = parseInteger(query('flareSolverrTimeoutMs').value, 60000);
-                    config.CircuitBreakerCooldownMinutes = parseInteger(query('circuitBreakerCooldownMinutes').value, 15);
+                    config.CircuitBreakerCooldownMinutes = parseInteger(query('circuitBreakerCooldownMinutes').value, 120);
+                    config.MaxRequestsPerHour = parseInteger(query('maxRequestsPerHour').value, 50);
                     config.EnableScheduledTask = query('enableScheduledTask').checked;
-                    config.ScheduledTaskMaxRequestsPerRun = parseInteger(query('scheduledTaskMaxRequestsPerRun').value, 0);
+                    config.ScheduledTaskMaxRequestsPerRun = parseInteger(query('scheduledTaskMaxRequestsPerRun').value, 50);
 
                     ApiClient.updatePluginConfiguration(pluginId, config).then(function (result) {
                         Dashboard.processPluginConfigurationUpdateResult(result);

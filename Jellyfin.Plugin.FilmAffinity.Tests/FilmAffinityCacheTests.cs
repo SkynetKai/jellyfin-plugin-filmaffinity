@@ -231,6 +231,144 @@ public sealed class FilmAffinityCacheTests : IDisposable
         Assert.False(cache.TryGetFilm("mx", "123456", 7, out _));
     }
 
+    [Fact]
+    public void TryGetFilm_ReusesFreshSearchCardWhenDedicatedFilmEntryIsMissing()
+    {
+        var time = new FakeTimeProvider(FreshEntryNow);
+        var cache = CreateCache(time);
+        cache.StoreSearch(
+            "es",
+            "old boy",
+            [
+                new FilmAffinitySearchResult
+                {
+                    FilmAffinityId = "262430",
+                    Title = "Old Boy",
+                    CleanTitle = "Old Boy",
+                    OriginalTitle = "Oldeuboi",
+                    Year = 2003,
+                    Rating = 7.8f,
+                    VoteCount = 75291,
+                    IsSeries = false
+                }
+            ],
+            30);
+        var fileBefore = File.ReadAllText(_filePath);
+
+        var found = cache.TryGetFilm("es", "262430", 30, out var details);
+
+        Assert.True(found);
+        Assert.NotNull(details);
+        Assert.Equal("262430", details!.FilmAffinityId);
+        Assert.Equal("Old Boy", details.Title);
+        Assert.Equal(2003, details.Year);
+        Assert.Equal(7.8f, details.Rating!.Value, 3);
+        Assert.Equal(75291, details.VoteCount);
+        Assert.False(details.IsSeries);
+        Assert.Equal(fileBefore, File.ReadAllText(_filePath));
+    }
+
+    [Fact]
+    public void TryGetFilm_PrefersDedicatedFilmEntryOverSearchCard()
+    {
+        var time = new FakeTimeProvider(FreshEntryNow);
+        var cache = CreateCache(time);
+        cache.StoreSearch(
+            "es",
+            "el padrino",
+            [
+                new FilmAffinitySearchResult
+                {
+                    FilmAffinityId = "123456",
+                    CleanTitle = "El padrino",
+                    Year = 1972,
+                    Rating = 8.4f,
+                    VoteCount = 1000
+                }
+            ],
+            30);
+        cache.StoreFilm("es", "123456", Details("123456", 9.0f, 50000), 30);
+
+        var found = cache.TryGetFilm("es", "123456", 30, out var details);
+
+        Assert.True(found);
+        Assert.Equal(9.0f, details!.Rating!.Value, 3);
+        Assert.Equal(50000, details.VoteCount);
+    }
+
+    [Fact]
+    public void TryGetFilm_DoesNotReuseExpiredOrZeroTtlSearchCards()
+    {
+        var time = new FakeTimeProvider(FreshEntryNow);
+        var cache = CreateCache(time);
+        cache.StoreSearch(
+            "es",
+            "old boy",
+            [
+                new FilmAffinitySearchResult
+                {
+                    FilmAffinityId = "262430",
+                    CleanTitle = "Old Boy",
+                    Year = 2003,
+                    Rating = 7.8f,
+                    VoteCount = 75291
+                }
+            ],
+            30);
+
+        Assert.False(cache.TryGetFilm("es", "262430", 0, out _));
+
+        time.Advance(TimeSpan.FromDays(31));
+        Assert.False(cache.TryGetFilm("es", "262430", 30, out _));
+    }
+
+    [Fact]
+    public void TryGetFilm_EnforcesLocaleIsolationWhenReusingSearchCards()
+    {
+        var time = new FakeTimeProvider(FreshEntryNow);
+        var cache = CreateCache(time);
+        cache.StoreSearch(
+            "es",
+            "old boy",
+            [
+                new FilmAffinitySearchResult
+                {
+                    FilmAffinityId = "262430",
+                    CleanTitle = "Old Boy",
+                    Year = 2003,
+                    Rating = 7.8f,
+                    VoteCount = 75291
+                }
+            ],
+            30);
+
+        Assert.True(cache.TryGetFilm("es", "262430", 30, out _));
+        Assert.False(cache.TryGetFilm("mx", "262430", 30, out _));
+    }
+
+    [Fact]
+    public void TryGetFilm_IgnoresSearchCardsWithoutRating()
+    {
+        var time = new FakeTimeProvider(FreshEntryNow);
+        var cache = CreateCache(time);
+        cache.StoreSearch(
+            "es",
+            "proximamente",
+            [
+                new FilmAffinitySearchResult
+                {
+                    FilmAffinityId = "999111",
+                    CleanTitle = "Proximamente",
+                    Year = 2027,
+                    Rating = null,
+                    VoteCount = null
+                }
+            ],
+            30);
+
+        Assert.False(cache.TryGetFilm("es", "999111", 30, out _));
+    }
+
     private FilmAffinityCache CreateCache(TimeProvider? timeProvider = null)
         => new(_filePath, timeProvider ?? TimeProvider.System, NullLogger<FilmAffinityCache>.Instance);
 

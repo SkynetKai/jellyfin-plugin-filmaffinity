@@ -102,6 +102,11 @@ public abstract class FilmAffinityProviderBase<TItem, TLookupInfo> : IRemoteMeta
             result.HasMetadata = true;
             return result;
         }
+        catch (FilmAffinityBlockedException ex) when (ex.IsLocalBudgetLimit)
+        {
+            _logger.LogInformation("{Message} Se omite {Label} '{Title}'", ex.Message, ItemKindLabel, info.Name);
+            return result;
+        }
         catch (FilmAffinityBlockedException ex)
         {
             _logger.LogWarning(ex, "FilmAffinity está bloqueado; se omite {Label} '{Title}'", ItemKindLabel, info.Name);
@@ -171,6 +176,10 @@ public abstract class FilmAffinityProviderBase<TItem, TLookupInfo> : IRemoteMeta
                     break;
                 }
             }
+        }
+        catch (FilmAffinityBlockedException ex) when (ex.IsLocalBudgetLimit)
+        {
+            _logger.LogInformation("{Message} Sin búsqueda para '{Title}'", ex.Message, info.Name);
         }
         catch (FilmAffinityBlockedException ex)
         {

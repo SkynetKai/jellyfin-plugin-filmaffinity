@@ -35,18 +35,19 @@ public class PluginConfiguration : BasePluginConfiguration
     /// </summary>
     public static readonly string[] AllowedLocales = ["es", "en", "ar", "mx", "cl", "co", "uy", "pe", "ec", "ve"];
 
-    private static readonly TimeSpan DefaultRequestDelay = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan DefaultRequestDelay = TimeSpan.FromMilliseconds(5000);
 
     private string _locale = "es";
-    private int _requestDelayMs = 1500;
-    private int _cacheTtlDays = 7;
+    private int _requestDelayMs = 5000;
+    private int _cacheTtlDays = 30;
     private int _minimumVotes;
     private double _minimumMatchScore = 0.72;
     private string _flareSolverrUrl = string.Empty;
     private int _flareSolverrTimeoutMs = 60000;
-    private int _circuitBreakerCooldownMinutes = 15;
+    private int _circuitBreakerCooldownMinutes = 120;
+    private int _maxRequestsPerHour = 50;
     private bool _enableScheduledTask = true;
-    private int _scheduledTaskMaxRequestsPerRun;
+    private int _scheduledTaskMaxRequestsPerRun = 50;
 
     /// <summary>
     /// Locale usado en las URLs de FilmAffinity (es, en, mx, ...). Por defecto "es".
@@ -117,12 +118,22 @@ public class PluginConfiguration : BasePluginConfiguration
     }
 
     /// <summary>
-    /// Minutos que el circuit breaker permanece abierto tras bloqueos repetidos (>= 1).
+    /// Minutos base que el circuit breaker permanece abierto tras un bloqueo (con backoff progresivo hasta 24 h, >= 1).
     /// </summary>
     public int CircuitBreakerCooldownMinutes
     {
         get => _circuitBreakerCooldownMinutes;
         set => _circuitBreakerCooldownMinutes = Math.Max(1, value);
+    }
+
+    /// <summary>
+    /// Máximo global de peticiones de red a FilmAffinity en una ventana móvil de una hora (0 = sin límite).
+    /// Se aplica tanto a refrescos de metadatos como a la tarea programada; la caché no cuenta.
+    /// </summary>
+    public int MaxRequestsPerHour
+    {
+        get => _maxRequestsPerHour;
+        set => _maxRequestsPerHour = Math.Max(0, value);
     }
 
     /// <summary>
@@ -185,6 +196,7 @@ public class PluginConfiguration : BasePluginConfiguration
             FlareSolverrMode = FlareSolverrMode,
             FlareSolverrTimeoutMs = FlareSolverrTimeoutMs,
             CircuitBreakerCooldownMinutes = CircuitBreakerCooldownMinutes,
+            MaxRequestsPerHour = MaxRequestsPerHour,
             EnableScheduledTask = EnableScheduledTask,
             ScheduledTaskMaxRequestsPerRun = ScheduledTaskMaxRequestsPerRun
         };

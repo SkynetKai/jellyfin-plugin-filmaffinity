@@ -181,7 +181,7 @@ public sealed class FilmAffinityCache
     }
 
     /// <summary>
-    /// Intenta obtener una ficha cacheada.
+    /// Intenta obtener una ficha cacheada o, en su defecto, proyectar una tarjeta de búsqueda vigente con ese ID y nota.
     /// </summary>
     /// <param name="locale">Locale de FilmAffinity.</param>
     /// <param name="filmId">Identificador de FilmAffinity.</param>
@@ -202,24 +202,63 @@ public sealed class FilmAffinityCache
             return false;
         }
 
-        var key = FilmKey(locale, filmId);
+        var trimmedFilmId = filmId.Trim();
+        var key = FilmKey(locale, trimmedFilmId);
+        var searchPrefix = $"search:{PluginConfiguration.NormalizeLocale(locale)}:";
+
         lock (_sync)
         {
             var entries = EnsureLoaded();
-            if (!entries.TryGetValue(key, out var entry) || entry.Film is null)
+            if (entries.TryGetValue(key, out var entry) && entry.Film is not null)
             {
-                return false;
-            }
+                if (!IsExpired(entry, ttlDays))
+                {
+                    details = entry.Film;
+                    return true;
+                }
 
-            if (IsExpired(entry, ttlDays))
-            {
                 entries.Remove(key);
                 SaveLocked(entries);
-                return false;
             }
 
-            details = entry.Film;
-            return true;
+            // Si no hay ficha completa pero sí una búsqueda vigente con tarjeta y nota para este ID,
+            // se reutiliza para ahorrar una petición HTTP a film{id}.html.
+            FilmAffinitySearchResult? bestCard = null;
+            var bestFetchedAt = DateTimeOffset.MinValue;
+            foreach (var candidateEntry in entries.Values)
+            {
+                if (!candidateEntry.Key.StartsWith(searchPrefix, StringComparison.Ordinal)
+                    || candidateEntry.IsMiss
+                    || candidateEntry.Search is not { Count: > 0 }
+                    || IsExpired(candidateEntry, ttlDays))
+                {
+                    continue;
+                }
+
+                if (bestCard is not null && candidateEntry.FetchedAtUtc <= bestFetchedAt)
+                {
+                    continue;
+                }
+
+                foreach (var card in candidateEntry.Search)
+                {
+                    if (card.Rating.HasValue
+                        && string.Equals(card.FilmAffinityId?.Trim(), trimmedFilmId, StringComparison.Ordinal))
+                    {
+                        bestCard = card;
+                        bestFetchedAt = candidateEntry.FetchedAtUtc;
+                        break;
+                    }
+                }
+            }
+
+            if (bestCard is not null)
+            {
+                details = bestCard.ToDetails();
+                return true;
+            }
+
+            return false;
         }
     }
 

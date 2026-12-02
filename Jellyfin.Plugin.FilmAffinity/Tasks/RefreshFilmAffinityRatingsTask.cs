@@ -34,7 +34,12 @@ public enum FilmAffinityRefreshOutcome
     /// <summary>
     /// FilmAffinity bloqueó las peticiones; hay que abortar el resto.
     /// </summary>
-    Blocked = 3
+    Blocked = 3,
+
+    /// <summary>
+    /// Se alcanzó el presupuesto global de peticiones por hora; se pospone el resto.
+    /// </summary>
+    BudgetExhausted = 4
 }
 
 /// <summary>
@@ -139,6 +144,12 @@ public class RefreshFilmAffinityRatingsTask : IScheduledTask
             {
                 outcome = await RefreshItemAsync(item, config, cancellationToken).ConfigureAwait(false);
             }
+            catch (FilmAffinityBlockedException ex) when (ex.IsLocalBudgetLimit)
+            {
+                _logger.LogInformation("FilmAffinity: alcanzado el límite global de peticiones por hora; se detiene la tarea y el resto quedará para la próxima ejecución");
+                progress?.Report(100);
+                return;
+            }
             catch (FilmAffinityBlockedException ex)
             {
                 _logger.LogWarning(ex, "FilmAffinity bloqueó las peticiones; se aborta el resto de la tarea");
@@ -147,6 +158,13 @@ public class RefreshFilmAffinityRatingsTask : IScheduledTask
             }
 
             processed++;
+            if (outcome == FilmAffinityRefreshOutcome.BudgetExhausted)
+            {
+                _logger.LogInformation("FilmAffinity: alcanzado el límite global de peticiones por hora; se detiene la tarea y el resto quedará para la próxima ejecución");
+                progress?.Report(100);
+                return;
+            }
+
             if (outcome == FilmAffinityRefreshOutcome.Blocked)
             {
                 _logger.LogWarning("FilmAffinity bloqueó las peticiones; se aborta el resto de la tarea");
@@ -253,9 +271,11 @@ public class RefreshFilmAffinityRatingsTask : IScheduledTask
                 }
             }
         }
-        catch (FilmAffinityBlockedException)
+        catch (FilmAffinityBlockedException ex)
         {
-            return FilmAffinityRefreshOutcome.Blocked;
+            return ex.IsLocalBudgetLimit
+                ? FilmAffinityRefreshOutcome.BudgetExhausted
+                : FilmAffinityRefreshOutcome.Blocked;
         }
         catch (HttpRequestException ex)
         {

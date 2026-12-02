@@ -5,7 +5,7 @@
 Plugin de metadatos de **[FilmAffinity](https://www.filmaffinity.com/)** para **Jellyfin 12.4 o superior** (.NET 10).
 
 - **GUID del plugin:** `b8c3f4a1-7e2d-4c9b-9a51-3f6e8d1c2b40`
-- **Versión:** `2.0.1.0`
+- **Versión:** `2.0.2.0`
 - **Target ABI:** `12.4.0.0`
 - **Categoría:** Metadata
 
@@ -81,16 +81,17 @@ La configuración está en **Panel de control → Plugins → FilmAffinity**.
 | Campo | Por defecto | Descripción |
 | --- | --- | --- |
 | `Locale` | `es` | Locale de FilmAffinity (`es`, `en`, `ar`, `mx`, `cl`, `co`, `uy`, `pe`, `ec`, `ve`). Afecta a las URLs y a `Accept-Language`. |
-| `RequestDelayMs` | `1500` | Retardo mínimo entre peticiones HTTP consecutivas (`>= 250` ms). Añade un jitter aleatorio del 0–30 %. |
-| `CacheTtlDays` | `7` | Días de validez de la caché en disco (`>= 0`). `0` omite las lecturas de caché sin borrar el fichero. |
+| `RequestDelayMs` | `5000` | Retardo mínimo entre peticiones HTTP consecutivas (`>= 250` ms). Añade un jitter aleatorio del 0–30 %. |
+| `CacheTtlDays` | `30` | Días de validez de la caché en disco (`>= 0`). `0` omite las lecturas de caché sin borrar el fichero. |
 | `MinimumVotes` | `0` | Votos mínimos para aplicar una nota (`>= 0`). Por debajo se conserva la nota existente. |
 | `MinimumMatchScore` | `0.72` | Umbral de confianza del emparejamiento (`0.1`–`1.0`). |
 | `FlareSolverrMode` | `Fallback` | `Disabled`, `Fallback` (solo si hay bloqueo) o `Always`. |
 | `FlareSolverrUrl` | `""` | URL base de FlareSolverr (añade `/v1` automáticamente si falta). |
 | `FlareSolverrTimeoutMs` | `60000` | Timeout de FlareSolverr en milisegundos (`>= 5000` ms). |
-| `CircuitBreakerCooldownMinutes` | `15` | Enfriamiento tras bloqueos consecutivos (`>= 1` min). |
+| `CircuitBreakerCooldownMinutes` | `120` | Enfriamiento base tras un bloqueo (`>= 1` min); se duplica de forma progresiva ante bloqueos seguidos sin éxito (hasta 24 h) y respeta cabeceras `Retry-After` mayores. |
+| `MaxRequestsPerHour` | `50` | Tope global de peticiones de red en ventana móvil de 1 hora entre refrescos de metadatos y la tarea programada (`0` = sin límite). La caché no cuenta. |
 | `EnableScheduledTask` | `true` | Activa la tarea programada de refresco de puntuaciones. |
-| `ScheduledTaskMaxRequestsPerRun` | `0` | Máximo de peticiones HTTP a FilmAffinity por ejecución de la tarea (`0` = sin límite). Renombrada desde `ScheduledTaskMaxItemsPerRun`. Los elementos servidos desde caché no cuentan. |
+| `ScheduledTaskMaxRequestsPerRun` | `50` | Máximo de peticiones HTTP a FilmAffinity por ejecución de la tarea (`0` = sin límite). Renombrada desde `ScheduledTaskMaxItemsPerRun`. Los elementos servidos desde caché no cuentan. |
 
 ## Transporte y FlareSolverr (opcional)
 
@@ -109,7 +110,7 @@ En la configuración del plugin:
 - **`Always`:** envía todas las peticiones a través de FlareSolverr.
 - **URL:** `http://localhost:8191` (`/v1` se añade automáticamente).
 
-Tras 3 bloqueos consecutivos, el circuit breaker se abre durante `CircuitBreakerCooldownMinutes` y detiene las peticiones (`FilmAffinityBlockedException`).
+Un bloqueo explícito HTTP/Cloudflare (`403`, `429`, `503` o reto HTML) abre el circuit breaker al instante durante `CircuitBreakerCooldownMinutes` (o una cabecera `Retry-After` mayor) y duplica el enfriamiento de forma progresiva ante bloqueos consecutivos sin una respuesta válida intermedia (hasta 24 h). Los timeouts transitorios y fallos de FlareSolverr mantienen un umbral de 3 fallos consecutivos. Además, `MaxRequestsPerHour` limita el total de peticiones salientes en una ventana móvil de 1 hora tanto en refrescos de metadatos de Jellyfin como en la tarea programada.
 
 ## Tarea programada
 
@@ -128,8 +129,8 @@ Comportamiento:
 
 - **Parser HTML** (`Parsing/FilmAffinityHtmlParser.cs`): parsea tarjetas de búsqueda (`div.movie-card[data-movie-id]` con `.mc-title`, `.mc-year`, `.avg`, `.count`, `span.type` y pósters con lazyload en `data-srcset`), fichas (`#main-title`, `#movie-rat-avg`, `#movie-count-rat`, `dl.movie-info`, `itemprop`, JSON-LD) y redirecciones a coincidencia única sin falsos positivos en búsquedas vacías.
 - **Emparejamiento** (`Matching/FilmAffinityMatcher.cs`): compara título localizado, título original (derivado del nombre del póster de FilmAffinity en las tarjetas de búsqueda) y año `±1`; normaliza diacríticos/puntuación, quita sufijos de tipo y combina similitud Levenshtein + Jaccard; descarta cortos, episodios sueltos (`Episodio`/`Episode`), otros formatos no largometraje (videoclips/videojuegos) y elementos del tipo contrario (serie/película).
-- **Caché en disco** (`Caching/FilmAffinityCache.cs`): persistencia JSON thread-safe en `{DataFolder}/cache.json` (mediante `IApplicationPaths`), escritura atómica, TTL corto para búsquedas vacías (máx. 24 h) y versión de esquema (al actualizar desde la `1.0.0.0` se descarta y reconstruye sola).
-- **Limitador y cliente** (`Client/FilmAffinityRateLimiter.cs`, `Client/FilmAffinityClient.cs`): retardo serializado con `SemaphoreSlim` y jitter del 0–30 %, circuit breaker thread-safe, transporte HTTP/1.1 forzado, cabeceras de navegador, detección de bloqueos de Cloudflare y enrutado opcional a FlareSolverr.
+- **Caché en disco** (`Caching/FilmAffinityCache.cs`): persistencia JSON thread-safe en `{DataFolder}/cache.json` (mediante `IApplicationPaths`), escritura atómica, reutilización de tarjetas de búsqueda vigentes al consultar una ficha por ID, TTL corto para búsquedas vacías (máx. 24 h) y versión de esquema (al actualizar desde la `1.0.0.0` se descarta y reconstruye sola).
+- **Limitador y cliente** (`Client/FilmAffinityRateLimiter.cs`, `Client/FilmAffinityClient.cs`): retardo serializado con `SemaphoreSlim` y jitter del 0–30 %, presupuesto global horario en ventana móvil (`MaxRequestsPerHour`), circuit breaker thread-safe con apertura inmediata ante bloqueos explícitos, soporte de `Retry-After` y backoff progresivo hasta 24 h, transporte HTTP/1.1 forzado, cabeceras de navegador, detección de bloqueos de Cloudflare y enrutado opcional a FlareSolverr.
 
 ## Desarrollo y tests
 

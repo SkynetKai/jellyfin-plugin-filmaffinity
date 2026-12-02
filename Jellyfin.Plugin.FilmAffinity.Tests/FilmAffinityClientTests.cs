@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using Jellyfin.Plugin.FilmAffinity.Caching;
 using Jellyfin.Plugin.FilmAffinity.Client;
@@ -288,30 +289,262 @@ public sealed class FilmAffinityClientTests : IDisposable
         Assert.Equal(0, direct.CallCount);
     }
 
-    [Fact]
-    public async Task CircuitBreaker_OpensAfterRepeatedBlocks_AndSkipsHttpCalls()
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "")]
+    [InlineData(HttpStatusCode.TooManyRequests, "")]
+    [InlineData(HttpStatusCode.OK, "challenge")]
+    public async Task ExplicitBlock_OpensCircuitImmediately_AndSkipsSubsequentHttpCalls(
+        HttpStatusCode statusCode,
+        string mode)
     {
-        var direct = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden));
+        var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
+        var direct = new RecordingHttpMessageHandler(_ => mode == "challenge"
+            ? RecordingHttpMessageHandler.Html(FilmAffinityFixtures.CloudflareChallengePage, statusCode)
+            : new HttpResponseMessage(statusCode));
         var factory = new StubHttpClientFactory().Map(FilmAffinityClientName, direct);
         var config = new PluginConfiguration
         {
             FlareSolverrMode = FlareSolverrMode.Disabled,
-            CircuitBreakerCooldownMinutes = 15
+            CircuitBreakerCooldownMinutes = 120
         };
-        var client = CreateClient(factory, config);
-
-        for (var i = 0; i < FilmAffinityRateLimiter.BlockThreshold; i++)
-        {
-            await Assert.ThrowsAsync<FilmAffinityBlockedException>(
-                () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
-        }
-
-        Assert.Equal(FilmAffinityRateLimiter.BlockThreshold, direct.CallCount);
+        var client = CreateClient(factory, config, time, out var limiter);
 
         await Assert.ThrowsAsync<FilmAffinityBlockedException>(
             () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
 
+        Assert.Equal(1, direct.CallCount);
+        Assert.Equal(time.GetUtcNow() + TimeSpan.FromMinutes(120), limiter.CircuitOpenUntil);
+
+        await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+            () => client.GetFilmDetailsAsync("654321", CancellationToken.None));
+
+        Assert.Equal(1, direct.CallCount);
+    }
+
+    [Fact]
+    public async Task Http429_WithLargerRetryAfter_UsesRetryAfterForCooldown()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
+        var call = 0;
+        var direct = new RecordingHttpMessageHandler(_ =>
+        {
+            call++;
+            if (call == 1)
+            {
+                var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(300));
+                return response;
+            }
+
+            return RecordingHttpMessageHandler.Html(FilmAffinityFixtures.SpanishFilmPage);
+        });
+        var factory = new StubHttpClientFactory().Map(FilmAffinityClientName, direct);
+        var config = new PluginConfiguration
+        {
+            FlareSolverrMode = FlareSolverrMode.Disabled,
+            CircuitBreakerCooldownMinutes = 120
+        };
+        var client = CreateClient(factory, config, time, out var limiter);
+
+        await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+            () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
+
+        Assert.Equal(time.GetUtcNow() + TimeSpan.FromMinutes(300), limiter.CircuitOpenUntil);
+
+        time.Advance(TimeSpan.FromMinutes(299));
+        await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+            () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
+        Assert.Equal(1, direct.CallCount);
+
+        time.Advance(TimeSpan.FromMinutes(2));
+        var details = await client.GetFilmDetailsAsync("123456", CancellationToken.None);
+        Assert.NotNull(details);
+        Assert.Equal(2, direct.CallCount);
+    }
+
+    [Fact]
+    public async Task Http429_WithShorterRetryAfter_PreservesConfiguredCooldown()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
+        var direct = new RecordingHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(64));
+            return response;
+        });
+        var factory = new StubHttpClientFactory().Map(FilmAffinityClientName, direct);
+        var config = new PluginConfiguration
+        {
+            FlareSolverrMode = FlareSolverrMode.Disabled,
+            CircuitBreakerCooldownMinutes = 120
+        };
+        var client = CreateClient(factory, config, time, out var limiter);
+
+        await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+            () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
+
+        Assert.Equal(time.GetUtcNow() + TimeSpan.FromMinutes(120), limiter.CircuitOpenUntil);
+    }
+
+    [Fact]
+    public async Task CircuitBreaker_DoublesCooldownOnConsecutiveBlocks_CapsAt24Hours_AndResetsOnSuccess()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
+        var shouldSucceed = false;
+        var direct = new RecordingHttpMessageHandler(_ => shouldSucceed
+            ? RecordingHttpMessageHandler.Html(FilmAffinityFixtures.SpanishFilmPage)
+            : new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+        var factory = new StubHttpClientFactory().Map(FilmAffinityClientName, direct);
+        var config = new PluginConfiguration
+        {
+            FlareSolverrMode = FlareSolverrMode.Disabled,
+            CircuitBreakerCooldownMinutes = 120,
+            CacheTtlDays = 0
+        };
+        var client = CreateClient(factory, config, time, out var limiter);
+
+        // 1er bloqueo: 120 min (2 h)
+        await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+            () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
+        Assert.Equal(1, limiter.ConsecutiveCircuitOpens);
+        Assert.Equal(time.GetUtcNow() + TimeSpan.FromMinutes(120), limiter.CircuitOpenUntil);
+
+        // 2º bloqueo tras expirar sin éxito intermedio: 240 min (4 h)
+        time.Advance(TimeSpan.FromMinutes(121));
+        await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+            () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
+        Assert.Equal(2, limiter.ConsecutiveCircuitOpens);
+        Assert.Equal(time.GetUtcNow() + TimeSpan.FromMinutes(240), limiter.CircuitOpenUntil);
+
+        // 3er bloqueo sin éxito intermedio: 480 min (8 h)
+        time.Advance(TimeSpan.FromMinutes(241));
+        await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+            () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
+        Assert.Equal(3, limiter.ConsecutiveCircuitOpens);
+        Assert.Equal(time.GetUtcNow() + TimeSpan.FromMinutes(480), limiter.CircuitOpenUntil);
+
+        // 4º bloqueo sin éxito intermedio: 960 min (16 h)
+        time.Advance(TimeSpan.FromMinutes(481));
+        await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+            () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
+        Assert.Equal(4, limiter.ConsecutiveCircuitOpens);
+        Assert.Equal(time.GetUtcNow() + TimeSpan.FromMinutes(960), limiter.CircuitOpenUntil);
+
+        // 5º bloqueo sin éxito intermedio: 1920 min -> tope de 24 h (1440 min)
+        time.Advance(TimeSpan.FromMinutes(961));
+        await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+            () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
+        Assert.Equal(5, limiter.ConsecutiveCircuitOpens);
+        Assert.Equal(time.GetUtcNow() + TimeSpan.FromHours(24), limiter.CircuitOpenUntil);
+
+        // Una petición correcta reinicia el contador de backoff a 1x.
+        time.Advance(TimeSpan.FromHours(24) + TimeSpan.FromMinutes(1));
+        shouldSucceed = true;
+        var details = await client.GetFilmDetailsAsync("123456", CancellationToken.None);
+        Assert.NotNull(details);
+        Assert.Equal(0, limiter.ConsecutiveCircuitOpens);
+
+        shouldSucceed = false;
+        await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+            () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
+        Assert.Equal(1, limiter.ConsecutiveCircuitOpens);
+        Assert.Equal(time.GetUtcNow() + TimeSpan.FromMinutes(120), limiter.CircuitOpenUntil);
+    }
+
+    [Fact]
+    public async Task Timeouts_RequireBlockThresholdBeforeOpeningCircuit()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
+        var direct = new RecordingHttpMessageHandler(_ => throw new TaskCanceledException("Simulated timeout"));
+        var factory = new StubHttpClientFactory().Map(FilmAffinityClientName, direct);
+        var config = new PluginConfiguration
+        {
+            FlareSolverrMode = FlareSolverrMode.Disabled,
+            CircuitBreakerCooldownMinutes = 120
+        };
+        var client = CreateClient(factory, config, time, out var limiter);
+
+        for (var i = 0; i < FilmAffinityRateLimiter.BlockThreshold - 1; i++)
+        {
+            await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+                () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
+            Assert.Null(limiter.CircuitOpenUntil);
+        }
+
+        await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+            () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
         Assert.Equal(FilmAffinityRateLimiter.BlockThreshold, direct.CallCount);
+        Assert.NotNull(limiter.CircuitOpenUntil);
+
+        await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+            () => client.GetFilmDetailsAsync("123456", CancellationToken.None));
+        Assert.Equal(FilmAffinityRateLimiter.BlockThreshold, direct.CallCount);
+    }
+
+    [Fact]
+    public async Task MaxRequestsPerHour_EnforcesGlobalSlidingWindow_WithoutOpeningCircuitOrCallingFallback()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
+        var direct = new RecordingHttpMessageHandler(_ => RecordingHttpMessageHandler.Html(FilmAffinityFixtures.SpanishFilmPage));
+        var flare = new RecordingHttpMessageHandler(_ => RecordingHttpMessageHandler.Json("{\"status\":\"ok\"}"));
+        var factory = new StubHttpClientFactory()
+            .Map(FilmAffinityClientName, direct)
+            .Map(FlareClientName, flare);
+        var config = new PluginConfiguration
+        {
+            FlareSolverrMode = FlareSolverrMode.Fallback,
+            FlareSolverrUrl = "http://localhost:8191",
+            MaxRequestsPerHour = 2,
+            CacheTtlDays = 0
+        };
+        var client = CreateClient(factory, config, time, out var limiter);
+
+        await client.GetFilmDetailsAsync("111111", CancellationToken.None);
+        await client.GetFilmDetailsAsync("222222", CancellationToken.None);
+
+        Assert.Equal(2, direct.CallCount);
+        Assert.Equal(2, client.NetworkRequestCount);
+        Assert.Equal(2, limiter.RequestsInCurrentWindow);
+
+        var blocked = await Assert.ThrowsAsync<FilmAffinityBlockedException>(
+            () => client.GetFilmDetailsAsync("333333", CancellationToken.None));
+
+        Assert.True(blocked.IsLocalBudgetLimit);
+        Assert.NotNull(blocked.RetryAfter);
+        Assert.True(blocked.RetryAfter!.Value > TimeSpan.Zero);
+        Assert.Equal(2, direct.CallCount);
+        Assert.Equal(0, flare.CallCount);
+        Assert.Equal(2, client.NetworkRequestCount);
+        Assert.Null(limiter.CircuitOpenUntil);
+
+        // Pasada la ventana de 1 hora vuelve a permitir peticiones.
+        time.Advance(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(1));
+        var details = await client.GetFilmDetailsAsync("333333", CancellationToken.None);
+        Assert.NotNull(details);
+        Assert.Equal(3, direct.CallCount);
+        Assert.Equal(3, client.NetworkRequestCount);
+    }
+
+    [Fact]
+    public async Task MaxRequestsPerHour_Zero_DisablesHourlyLimit()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
+        var direct = new RecordingHttpMessageHandler(_ => RecordingHttpMessageHandler.Html(FilmAffinityFixtures.SpanishFilmPage));
+        var factory = new StubHttpClientFactory().Map(FilmAffinityClientName, direct);
+        var config = new PluginConfiguration
+        {
+            FlareSolverrMode = FlareSolverrMode.Disabled,
+            MaxRequestsPerHour = 0,
+            CacheTtlDays = 0
+        };
+        var client = CreateClient(factory, config, time, out _);
+
+        for (var i = 1; i <= 5; i++)
+        {
+            await client.GetFilmDetailsAsync($"10000{i}", CancellationToken.None);
+        }
+
+        Assert.Equal(5, direct.CallCount);
     }
 
     [Fact]
@@ -447,13 +680,20 @@ public sealed class FilmAffinityClientTests : IDisposable
     }
 
     private FilmAffinityClient CreateClient(StubHttpClientFactory factory, PluginConfiguration configuration)
+        => CreateClient(factory, configuration, TimeProvider.System, out _);
+
+    private FilmAffinityClient CreateClient(
+        StubHttpClientFactory factory,
+        PluginConfiguration configuration,
+        TimeProvider timeProvider,
+        out FilmAffinityRateLimiter limiter)
     {
         var cache = new FilmAffinityCache(
             Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".json"),
-            TimeProvider.System,
+            timeProvider,
             NullLogger<FilmAffinityCache>.Instance);
-        var limiter = new FilmAffinityRateLimiter(
-            TimeProvider.System,
+        limiter = new FilmAffinityRateLimiter(
+            timeProvider,
             (_, _) => Task.CompletedTask,
             new Random(3),
             () => configuration);
