@@ -133,6 +133,9 @@ jobs:
           git fetch origin "$DEFAULT_BRANCH"
           git checkout -B manifest-update "origin/$DEFAULT_BRANCH"
 
+          CHANGELOG="$(git log -1 --pretty=%s "$TAG_NAME" 2>/dev/null || true)"
+          export CHANGELOG="${CHANGELOG:-Versión ${VERSION}.}"
+
           python3 - <<'PY'
           import datetime
           import json
@@ -141,6 +144,7 @@ jobs:
           version = os.environ["VERSION"]
           tag_name = os.environ["TAG_NAME"]
           checksum = os.environ["CHECKSUM"]
+          changelog = os.environ["CHANGELOG"]
           repository = os.environ["REPOSITORY"]
           source_url = (
               f"https://github.com/{repository}/releases/download/"
@@ -156,7 +160,7 @@ jobs:
           entry["versions"] = [v for v in entry.get("versions", []) if v.get("version") != version]
           entry["versions"].insert(0, {
               "version": version,
-              "changelog": f"Versión {version}.",
+              "changelog": changelog,
               "targetAbi": os.environ["TARGET_ABI"],
               "sourceUrl": source_url,
               "checksum": checksum,

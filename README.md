@@ -56,7 +56,7 @@ Upgrading from `1.0.0.0`:
 
 1. Download the `2.x` release ZIP (`Jellyfin.Plugin.FilmAffinity_<version>.zip`) from [Releases](https://github.com/SkynetKai/jellyfin-plugin-filmaffinity/releases).
 2. Create a `plugins/FilmAffinity` directory inside your Jellyfin configuration folder:
-   - Linux: `/config/plugins/FilmAffinity/`
+   - Linux (Debian/Ubuntu package): `/var/lib/jellyfin/plugins/FilmAffinity/`
    - Windows: `%LOCALAPPDATA%\jellyfin\plugins\FilmAffinity\` or `C:\ProgramData\Jellyfin\Server\plugins\FilmAffinity\`
    - Docker: `/config/plugins/FilmAffinity/`
 3. Extract `Jellyfin.Plugin.FilmAffinity.dll` and `HtmlAgilityPack.dll` into that folder.
@@ -76,7 +76,7 @@ Because FilmAffinity runs first (with `Order = 0`), its `CommunityRating` and `P
 
 ## Plugin Configuration
 
-Settings live under **Dashboard → Plugins → FilmAffinity**.
+Settings live under **Dashboard → Plugins → FilmAffinity** (the settings UI is currently in Spanish).
 
 | Setting | Default | Description |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ An explicit HTTP/Cloudflare block (`403`, `429`, `503`, or challenge HTML) opens
 
 ## Scheduled Task
 
-Under **Dashboard → Scheduled Tasks → Actualizar puntuaciones de FilmAffinity**, you can run the refresh task manually or change its schedule (defaults to every 24 hours).
+Under **Dashboard → Scheduled Tasks → Biblioteca → Actualizar puntuaciones de FilmAffinity** (the task name and category are in Spanish), you can run the refresh task manually or change its schedule (defaults to every 24 hours).
 
 Task behavior:
 
@@ -176,3 +176,7 @@ Jellyfin.Plugin.FilmAffinity.Tests/
 - This plugin scrapes FilmAffinity and is not affiliated with FilmAffinity or Jellyfin.
 - FilmAffinity may change its HTML or block automated requests at any time; the cache, rate limiter, circuit breaker, and optional FlareSolverr support help mitigate this.
 - Use responsibly and respect the site's terms of service.
+
+## License
+
+Released under the [MIT License](LICENSE).

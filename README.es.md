@@ -56,7 +56,7 @@ Al actualizar desde la `1.0.0.0`:
 
 1. Descarga el ZIP de una release `2.x` (`Jellyfin.Plugin.FilmAffinity_<versión>.zip`) desde [Releases](https://github.com/SkynetKai/jellyfin-plugin-filmaffinity/releases).
 2. Crea la carpeta `plugins/FilmAffinity` dentro del directorio de configuración de Jellyfin:
-   - Linux: `/config/plugins/FilmAffinity/`
+   - Linux (paquete Debian/Ubuntu): `/var/lib/jellyfin/plugins/FilmAffinity/`
    - Windows: `%LOCALAPPDATA%\jellyfin\plugins\FilmAffinity\` o `C:\ProgramData\Jellyfin\Server\plugins\FilmAffinity\`
    - Docker: `/config/plugins/FilmAffinity/`
 3. Copia dentro `Jellyfin.Plugin.FilmAffinity.dll` y `HtmlAgilityPack.dll`.
@@ -176,3 +176,7 @@ Jellyfin.Plugin.FilmAffinity.Tests/
 - Este plugin hace scraping de FilmAffinity y no está afiliado a FilmAffinity ni a Jellyfin.
 - FilmAffinity puede cambiar su HTML o bloquear peticiones automáticas en cualquier momento; la caché, el limitador, el circuit breaker y FlareSolverr ayudan a mitigarlo.
 - Úsalo de forma responsable y respeta los términos de servicio del sitio.
+
+## Licencia
+
+Publicado bajo licencia [MIT](LICENSE).

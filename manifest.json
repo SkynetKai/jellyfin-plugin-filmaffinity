@@ -10,7 +10,7 @@
     "versions": [
       {
         "version": "2.0.2.0",
-        "changelog": "Versión 2.0.2.0.",
+        "changelog": "Protección contra bloqueos de Cloudflare con presupuesto horario global (MaxRequestsPerHour) y backoff progresivo del circuit breaker hasta 24 h.",
         "targetAbi": "12.4.0.0",
         "sourceUrl": "https://github.com/SkynetKai/jellyfin-plugin-filmaffinity/releases/download/v2.0.2.0/Jellyfin.Plugin.FilmAffinity_2.0.2.0.zip",
         "checksum": "184bce95fbda1f89768e11cfd57777fc",
@@ -18,7 +18,7 @@
       },
       {
         "version": "2.0.1.0",
-        "changelog": "Versión 2.0.1.0.",
+        "changelog": "Evita buscar en FilmAffinity por títulos originales en alfabetos no latinos (coreano, japonés, etc.) y usa el título localizado como respaldo.",
         "targetAbi": "12.4.0.0",
         "sourceUrl": "https://github.com/SkynetKai/jellyfin-plugin-filmaffinity/releases/download/v2.0.1.0/Jellyfin.Plugin.FilmAffinity_2.0.1.0.zip",
         "checksum": "459ad547422792d8dc4423f19bbf1a49",
@@ -26,7 +26,7 @@
       },
       {
         "version": "2.0.0.0",
-        "changelog": "Versión 2.0.0.0.",
+        "changelog": "Soporte para Jellyfin 12.4 (.NET 10), parser validado contra HTML real de FilmAffinity, transporte HTTP/1.1 forzado, caché versionada y cuota por peticiones.",
         "targetAbi": "12.4.0.0",
         "sourceUrl": "https://github.com/SkynetKai/jellyfin-plugin-filmaffinity/releases/download/v2.0.0.0/Jellyfin.Plugin.FilmAffinity_2.0.0.0.zip",
         "checksum": "9813e05c33f930947f881e9a71a5b71e",
@@ -34,7 +34,7 @@
       },
       {
         "version": "1.0.0.0",
-        "changelog": "Versión 1.0.0.0.",
+        "changelog": "Versión inicial para Jellyfin 10.10.",
         "targetAbi": "10.10.0.0",
         "sourceUrl": "https://github.com/SkynetKai/jellyfin-plugin-filmaffinity/releases/download/v1.0.0.0/Jellyfin.Plugin.FilmAffinity_1.0.0.0.zip",
         "checksum": "1b7cb56d67fc89880580b34c9b123454",
